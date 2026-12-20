@@ -7,13 +7,18 @@ from model.model_soma import load_model
 
 
 @torch.inference_mode()
-def generate(model, ids, limit, temperature):
+def generate(model, ids, limit, temperature, *, cache=None, prefix_len=0):
+    if cache is not None and cache.model is not model:
+        raise ValueError('Cache belongs to another model')
     device = model.embedding.weight.device
-    tokens = torch.tensor([ids], device=device)
+    tokens = None if cache is not None else torch.tensor([ids], device=device)
     state = None
     output = []
     for _ in range(limit):
-        logits, state, _ = model(tokens, state)
+        if tokens is None:
+            logits, state, _ = cache.prefill(ids, prefix_len)
+        else:
+            logits, state, _ = model(tokens, state)
         scores = logits[:, -1]
         scores[:, [PAD, BOS]] = -torch.inf
         if temperature == 0:

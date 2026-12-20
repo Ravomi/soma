@@ -38,7 +38,11 @@ class SpikingBlock(nn.Module):
         # Different neurons start with different memory timescales.
         self.decay_logit = nn.Parameter(torch.linspace(0, 4, width))
 
-    def forward(self, x, state):
+    def communicate(self, drive, fired):
+        """Default transmission is exactly the event used for subtractive reset."""
+        return fired
+
+    def forward(self, x, state, *, return_events=False):
         currents = self.current(self.norm(x))
         if state is None:
             voltage = spikes = torch.zeros_like(currents[:, 0])
@@ -48,11 +52,14 @@ class SpikingBlock(nn.Module):
         events = []
         for current in currents.unbind(dim=1):
             voltage = decay * voltage + current + self.recurrent(spikes)
-            spikes = Spike.apply(voltage - 1.0)
-            voltage = voltage - spikes  # subtractive reset
+            drive = voltage - 1.0
+            fired = Spike.apply(drive)
+            voltage = voltage - fired  # reset is independent of the communication rule
+            spikes = self.communicate(drive, fired)
             events.append(spikes)
         events = torch.stack(events, dim=1)
-        return x + self.readout(events), (voltage, spikes), events.detach().mean()
+        result = x + self.readout(events), (voltage, spikes), events.detach().mean()
+        return (*result, events) if return_events else result
 
 
 class SomaForCausalLM(nn.Module):
@@ -65,17 +72,22 @@ class SomaForCausalLM(nn.Module):
         self.layers = nn.ModuleList(SpikingBlock(d) for _ in range(config.num_hidden_layers))
         self.norm = nn.RMSNorm(d)
 
-    def forward(self, input_ids, state=None):
+    def forward(self, input_ids, state=None, *, return_events=False):
         if state is not None and len(state) != len(self.layers):
             raise ValueError('Expected one state per layer')
         x = self.embedding(input_ids)
         states, rates = [], []
         for i, layer in enumerate(self.layers):
-            x, next_state, rate = layer(x, None if state is None else state[i])
+            previous = None if state is None else state[i]
+            if return_events and i == 0:
+                x, next_state, rate, events = layer(x, previous, return_events=True)
+            else:
+                x, next_state, rate = layer(x, previous)
             states.append(next_state)
             rates.append(rate)
         logits = F.linear(self.norm(x), self.embedding.weight)
-        return logits, states, torch.stack(rates)
+        result = logits, states, torch.stack(rates)
+        return (*result, events) if return_events else result
 
 
 def load_model(path, device):
