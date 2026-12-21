@@ -1,0 +1,7 @@
+\paragraph{Limitations.}
+First, all currently observed numbers in this draft come from a small $2$-layer, width-$48$ ($768\text{ B}$ state) model on a synthetic two-bit stream across $3$ exploratory seeds; confirmatory $10$-seed runs, larger widths, and natural-text experiments are in progress or pending.
+Second, linear probe accuracy measures linear decodability, not whether the backbone uses that information; conversely, partial state swapping can create off-manifold state combinations.
+Third, our PyTorch implementation executes dense matrix operations step by step, so firing rates cannot be translated directly into wall-clock speedups or energy savings without dedicated sparse hardware measurements.
+
+\paragraph{Conclusion.}
+We framed the \emph{silent memory} hypothesis for spiking recurrent language models, established a state-byte-matched diagnostic protocol with negative controls and pre-specified kill criteria, and laid out the confirmatory experimental program across architectures, mechanisms, readout recovery, and scale.

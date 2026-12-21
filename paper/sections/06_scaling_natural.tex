@@ -1,0 +1,7 @@
+To verify that silent memory is not an artifact of tiny two-bit streams, we plan three external-validity evaluations (E5):
+\begin{enumerate}
+    \item \textbf{Multi-Query Associative Recall (MQAR):} Evaluating the matched-state accessibility gap on the standard Zoology recall benchmark~\citep{arora2024zoology}.
+    \item \textbf{Probing a Public Spiking LM:} Applying our frozen pre-query probing and counterfactual control protocol to the publicly released \textsc{SpikeGPT}-216M checkpoint~\citep{zhu2023spikegpt}.
+    \item \textbf{Scaled Byte-Level Natural Text:} Scaling width to $256$--$1024$ and depth to $4$--$8$ layers (after fusing the Python time loop for GPU throughput and verifying numerical equivalence against the reference \texttt{SpikingBlock}), evaluating distance-bucketed byte-level NLL and well-defined structural probes on PG-19 or enwik8.
+\end{enumerate}
+\pending{All E5 experiments are pending loop fusion and E1/E2 completion.}

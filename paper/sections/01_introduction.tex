@@ -1,0 +1,30 @@
+Fixed-state sequence models replace quadratic key--value caches with constant-size recurrent states, making them attractive for edge and neuromorphic deployment.
+Yet fixed-state models suffer sharp recall degradation as the distance between writing a fact and querying it grows~\citep{arora2024zoology}.
+In spiking recurrent neural networks trained with surrogate gradients~\citep{neftci2019surrogate}, this failure is compounded by a structural bottleneck: neurons accumulate sub-threshold membrane potentials continuously across steps, but communicate across layers and through recurrent feedback only via binary spikes paired with subtractive reset.
+
+Does long-horizon recall failure in spiking language models mean the fact was erased from the membrane potential, or does the information persist in a form that the network cannot transmit or read out?
+
+In exploratory experiments on a 2-layer, width-48 binary spiking LM ($768\text{ B}$ FP32 state per sequence, 3 seeds), we find evidence for the second explanation, which we call \emph{silent memory}.
+At distance $64$ between write and query:
+\begin{itemize}
+    \item The backbone's full-vocabulary top-1 single-query accuracy falls to $\exploratory{50.0\%}$ (CPU reproduction: $\exploratory{49.97\%}$, pairwise both-correct rate $\exploratory{2.8\%}$).
+    \item Freezing the backbone and fitting a per-key linear ridge probe on the pre-query layer-1 membrane potential recovers $\exploratory{70.5\%}$ single-query accuracy ($\exploratory{71.03\%}$ on CPU), while a probe on the layer-1 binary spike state achieves only $\exploratory{51.2\%}$ and label-shuffled controls remain at $\exploratory{49.9\%}$.
+    \item A probe fitted at distance $4$ fails to transfer to distance $64$ ($\exploratory{50.10\%}$), and per-key scalar threshold recalibration does not recover it ($\exploratory{50.81\%}$), ruling out pure scalar threshold drift.
+    \item Counterfactual swapping of the pre-query layer-1 membrane potential shifts the answer logit margin by $\exploratory{-3.35}$ at distance $4$ but by only $\exploratory{-0.009}$ at distance $64$.
+\end{itemize}
+
+\paragraph{Hypotheses.}
+Because high probe accuracy alone does not prove causal use by the model~\citep{hewitt2019designing,elazar2021amnesic}, and because any finite-state RNN might exhibit a decoding--usage gap, we organize our confirmatory investigation around four pre-specified hypotheses:
+\begin{enumerate}
+    \item[\textbf{H1}] \textbf{Existence and training robustness:} At distance $\ge 64$, the best frozen linear probe on pre-query state exceeds backbone single-query accuracy with a positive seed-bootstrap 95\% confidence interval lower bound across training budgets ($256, 1024, 4096$ updates) and learning rates ($0.001, 0.003, 0.01$).
+    \item[\textbf{H2}] \textbf{Spike specificity:} At matched per-sequence state bytes ($768\text{ B}$ FP32, and swept from $192\text{ B}$ to $3\text{ KiB}$), the accessibility gap ($\text{probe} - \text{backbone}$) of binary spiking blocks exceeds that of LSTM, GRU, and diagonal linear SSM baselines, with four-level and continuous transmission lying in between.
+    \item[\textbf{H3}] \textbf{Bottleneck localization:} In spiking blocks the decodable information resides in the internal state (membrane potential) rather than the transmitted state (spikes).
+    \item[\textbf{H4}] \textbf{Distance-agnostic recoverability:} A linear readout trained only at short distances ($4, 16, 32$) on the frozen backbone improves held-out distance-$64$ single-query accuracy over both the original backbone and a key-only bias, while label-shuffled and cross-prefix permuted controls do not.
+\end{enumerate}
+
+\paragraph{Planned contributions.}
+(1) A state-byte-matched diagnostic protocol separating storage, transmission, and readout (\S\ref{sec:setup});
+(2) Cross-architecture scaling laws of the accessibility gap across recurrent families (\S\ref{sec:gap});
+(3) Factorial mechanism ablations, readout geometry analysis, and a sub-threshold transmission bound (\S\ref{sec:mechanism});
+(4) Frozen readout recovery and minimal communication-accounted fixes (\S\ref{sec:recovery});
+(5) Validation beyond synthetic streams on MQAR, SpikeGPT-216M, and byte-level natural text (\S\ref{sec:scaling}).

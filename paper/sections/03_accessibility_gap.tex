@@ -1,0 +1,31 @@
+\subsection{Main Comparison at 768 B State (E1 \& E2)}
+Table~\ref{tab:e1_summary} summarizes the accessibility gap ($\text{best pre-query probe} - \text{backbone single-query accuracy}$) across all five modes at $768\text{ B}$ state ($W=48$).
+For reference, exploratory 3-seed binary Soma achieves $\exploratory{89.8\%}$ backbone / $\exploratory{99.4\%}$ L1V probe at $d=4$ and $\exploratory{50.0\%}$ backbone / $\exploratory{70.5\%}$ L1V probe at $d=64$ (CPU reproduction on seed $42$: $\exploratory{88.67\%} \to \exploratory{49.80\%}$ backbone).
+
+\begin{table}[t]
+\centering
+\caption{Confirmatory cross-architecture comparison at $768\text{ B}$ FP32 state (seeds 51--60, best learning rate per mode/budget). Placeholder values will be populated by \texttt{paper/scripts/export\_tables.py} once E1/E2 finishes.}
+\label{tab:e1_summary}
+\small
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Model ($768\text{ B}$ state) & Params & Best LR & \multicolumn{2}{c}{Distance 4 (\%)} & \multicolumn{2}{c}{Distance 64 (\%)} & Gap @64 (95\% CI) \\
+\cmidrule(lr){4-5} \cmidrule(lr){6-7}
+ & & & Backbone & Best Probe & Backbone & Best Probe & (pp) \\
+\midrule
+Soma (binary)     & 14,544 & \pending{lr} & \pending{--} & \pending{--} & \pending{--} & \pending{--} & \pending{--} \\
+Soma (four-level) & 14,544 & \pending{lr} & \pending{--} & \pending{--} & \pending{--} & \pending{--} & \pending{--} \\
+Soma (continuous) & 14,544 & \pending{lr} & \pending{--} & \pending{--} & \pending{--} & \pending{--} & \pending{--} \\
+LSTM ($W=48$)     & 42,864 & \pending{lr} & \pending{--} & \pending{--} & \pending{--} & \pending{--} & \pending{--} \\
+GRU ($2W=96$)     & 91,968 & \pending{lr} & \pending{--} & \pending{--} & \pending{--} & \pending{--} & \pending{--} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Budget robustness (E2).}
+To test whether silent memory is merely an under-training artifact, we evaluate updates $U \in \{256, 1024, 4096\}$ across learning rates $\{0.001, 0.003, 0.01\}$.
+\pending{Insert Figure: accessibility gap at distance 64 vs.\ training updates $U$ for each architecture.}
+
+\subsection{State-Budget Scaling and Diagonal SSM Baseline (E7)}
+To avoid single-point capacity artifacts, \texttt{benchmark\_silent.py --width} sweeps $W \in \{12, 24, 48, 96, 192\}$ ($192\text{ B}$ to $3{,}072\text{ B}$ FP32 state) across binary Soma, continuous Soma, LSTM, GRU, and the diagonal linear SSM.
+\pending{Insert Figure: accessibility gap at distance 64 vs.\ state bytes ($192\text{ B}$--$3\text{ KiB}$).}

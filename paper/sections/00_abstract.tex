@@ -1,0 +1,9 @@
+When a recurrent spiking language model fails to recall an earlier fact over long horizons, is the information forgotten or merely trapped below the spiking threshold?
+We investigate this question in a finite-state spiking recurrent language model trained on continual token streams.
+In exploratory 3-seed runs with a fixed $768\text{ B}$ per-sequence FP32 state, we observe a sharp dissociation at retention distance $64$: the frozen backbone's full-vocabulary top-1 answer accuracy drops to chance ($\exploratory{50.0\%}$), yet a linear ridge probe on the pre-query layer-1 membrane potential decodes the target bit at $\exploratory{70.5\%}$ single-query accuracy, whereas the transmitted binary spike state yields only $\exploratory{51.2\%}$ and label-shuffled probes remain at $\exploratory{49.9\%}$.
+Swapping the pre-query membrane potential changes the answer logit margin by $\exploratory{-3.35}$ at distance $4$ but only $\exploratory{-0.009}$ at distance $64$, indicating that the downstream path no longer reads that direction.
+We term this phenomenon \emph{silent memory}.
+
+To test whether silent memory is specific to binary spike transmission or is a general property of finite-state recurrences, we establish a pre-specified diagnostic protocol comparing binary, four-level, and continuous-communication spiking blocks against state-byte-matched LSTM, GRU, and diagonal linear state-space baselines across training budgets, state widths ($192\text{ B}$ to $3\text{ KiB}$), and factorial transmission-versus-reset ablations.
+\pending{Confirmatory 10-seed results (E1/E2, E7), causal geometry (E4), distance-free readout recovery (E3/E6), and scaling to MQAR, SpikeGPT-216M, and byte-level natural text (E5).}
+\footnote{\dag~Denotes exploratory 3-seed measurements (seeds 42, 44, 45); confirmatory seeds 51--60 are pending.}

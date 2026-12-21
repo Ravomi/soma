@@ -1,0 +1,83 @@
+\documentclass[10pt]{article}
+
+% Double-blind NeurIPS-compatible draft layout (replace with official neurips_2027.sty when released).
+\usepackage[margin=1in, top=1in, bottom=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true, linkcolor=blue!50!black, citecolor=blue!50!black, urlcolor=blue!50!black]{hyperref}
+
+% Line numbers for draft review (uncomment lineno if installed)
+% \usepackage{lineno}
+% \linenumbers
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{remark}{Remark}
+
+% Highlight unrun confirmatory placeholders clearly so no placeholder is mistaken for a result.
+\newcommand{\pending}[1]{\textcolor{orange!75!black}{\textbf{[PENDING: #1]}}}
+\newcommand{\exploratory}[1]{#1\textsuperscript{\dag}}
+
+\title{Silent Memory: Spiking Recurrent Language Models Retain Facts They Cannot Transmit}
+
+\author{
+  Anonymous Authors \\
+  Paper under double-blind review
+}
+
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+\input{sections/00_abstract}
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+\input{sections/01_introduction}
+
+\section{Setup and Diagnostic Protocol}
+\label{sec:setup}
+\input{sections/02_setup_protocol}
+
+\section{The Accessibility Gap Across Recurrent Families}
+\label{sec:gap}
+\input{sections/03_accessibility_gap}
+
+\section{Why Spikes Hide Memory}
+\label{sec:mechanism}
+\input{sections/04_mechanism}
+
+\section{Making Silent Memory Accessible}
+\label{sec:recovery}
+\input{sections/05_readout_recovery}
+
+\section{Beyond Toy Streams}
+\label{sec:scaling}
+\input{sections/06_scaling_natural}
+
+\section{Related Work}
+\label{sec:related}
+\input{sections/07_related_work}
+
+\section{Limitations and Conclusion}
+\label{sec:limitations}
+\input{sections/08_limitations}
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\clearpage
+\appendix
+\input{sections/99_appendix}
+
+\end{document}
