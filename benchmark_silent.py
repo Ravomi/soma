@@ -17,11 +17,71 @@ from torch import nn
 from torch.nn import functional as F
 
 from benchmark_probe import diagnose
-from benchmark_stream import build as build_soma, stream
+from benchmark_stream import FourLevelBlock, SoftBlock, build as build_soma, stream
+from model.model_soma import SomaConfig, SomaForCausalLM, Spike, SpikingBlock
 
-SOMA_MODES = ('binary', 'four', 'soft')
-MODES = SOMA_MODES + ('lstm', 'gru')
+
+class NoResetMixin:
+    """SpikingBlock.forward without subtractive reset (voltage = voltage - fired)."""
+
+    def forward(self, x, state, *, return_events=False):
+        currents = self.current(self.norm(x))
+        if state is None:
+            voltage = spikes = torch.zeros_like(currents[:, 0])
+        else:
+            voltage, spikes = state
+        decay = self.decay_logit.sigmoid()
+        events = []
+        for current in currents.unbind(dim=1):
+            voltage = decay * voltage + current + self.recurrent(spikes)
+            drive = voltage - 1.0
+            fired = Spike.apply(drive)
+            spikes = self.communicate(drive, fired)
+            events.append(spikes)
+        events = torch.stack(events, dim=1)
+        result = x + self.readout(events), (voltage, spikes), events.detach().mean()
+        return (*result, events) if return_events else result
+
+
+class NoResetBinaryBlock(NoResetMixin, SpikingBlock):
+    pass
+
+
+class NoResetSoftBlock(NoResetMixin, SoftBlock):
+    pass
+
+
+SOMA_BLOCKS = {
+    'four': FourLevelBlock,
+    'soft': SoftBlock,
+    'binary-noreset': NoResetBinaryBlock,
+    'soft-noreset': NoResetSoftBlock,
+}
+SOMA_MODES = ('binary', 'four', 'soft', 'binary-noreset', 'soft-noreset')
+MODES = SOMA_MODES + ('lstm', 'gru', 'ssm')
 WIDTH, LAYERS, VOCAB = 48, 2, 10
+
+
+class SSMBlock(nn.Module):
+    """Pre-norm residual block with a diagonal linear time-invariant recurrence."""
+
+    def __init__(self, width, hidden):
+        super().__init__()
+        self.norm = nn.RMSNorm(width)
+        self.input_proj = nn.Linear(width, hidden, bias=False)
+        self.readout = nn.Linear(hidden, width, bias=False)
+        self.decay_logit = nn.Parameter(torch.linspace(0, 4, hidden))
+
+    def forward(self, x, state):
+        inputs = self.input_proj(self.norm(x))
+        h = torch.zeros_like(inputs[:, 0]) if state is None else state[0]
+        decay = self.decay_logit.sigmoid()
+        outputs = []
+        for u in inputs.unbind(dim=1):
+            h = decay * h + u
+            outputs.append(h)
+        outputs = torch.stack(outputs, dim=1)
+        return x + self.readout(outputs), (h,), x.new_zeros(())
 
 
 class RecurrentBlock(nn.Module):
@@ -48,13 +108,16 @@ class RecurrentBlock(nn.Module):
 
 
 class RecurrentLM(nn.Module):
-    def __init__(self, kind):
+    def __init__(self, kind, width=WIDTH):
         super().__init__()
-        hidden = WIDTH if kind == 'lstm' else 2 * WIDTH
-        self.embedding = nn.Embedding(VOCAB, WIDTH)
+        hidden = width if kind == 'lstm' else 2 * width
+        self.embedding = nn.Embedding(VOCAB, width)
         nn.init.normal_(self.embedding.weight, std=0.02)
-        self.layers = nn.ModuleList(RecurrentBlock(kind, WIDTH, hidden) for _ in range(LAYERS))
-        self.norm = nn.RMSNorm(WIDTH)
+        self.layers = nn.ModuleList(
+            (SSMBlock(width, hidden) if kind == 'ssm' else RecurrentBlock(kind, width, hidden))
+            for _ in range(LAYERS)
+        )
+        self.norm = nn.RMSNorm(width)
 
     def forward(self, input_ids, state=None):
         if state is not None and len(state) != len(self.layers):
@@ -68,13 +131,23 @@ class RecurrentLM(nn.Module):
         return F.linear(self.norm(x), self.embedding.weight), states, torch.stack(rates)
 
 
-def build(mode, seed):
+def build(mode, seed, width=WIDTH):
     if mode in SOMA_MODES:
-        return build_soma(mode, seed)
+        if width == WIDTH and mode in ('binary', 'four', 'soft'):
+            return build_soma(mode, seed)
+        torch.manual_seed(seed)
+        model = SomaForCausalLM(SomaConfig(VOCAB, width, LAYERS))
+        if mode != 'binary':
+            block = SOMA_BLOCKS[mode]
+            for i, original in enumerate(model.layers):
+                replacement = block(width)
+                replacement.load_state_dict(original.state_dict())
+                model.layers[i] = replacement
+        return model
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode}')
     torch.manual_seed(seed)
-    return RecurrentLM(mode)
+    return RecurrentLM(mode, width=width)
 
 
 @torch.inference_mode()
@@ -114,16 +187,16 @@ def train(model, rows, lag=64, update_span=64, lr=0.003):
     return steps, sum(recent) / len(recent)
 
 
-def run(mode, seed, updates, ages, lr, device):
+def run(mode, seed, updates, ages, lr, device, width=WIDTH):
     torch.set_num_threads(1)
     rows, _ = stream(-seed - 10000, 16, 64 * updates)
-    model = build(mode, seed).to(device)
+    model = build(mode, seed, width=width).to(device)
     start = time.perf_counter()
     steps, loss = train(model, rows.to(device), 64, lr=lr)
     seconds = time.perf_counter() - start
     assert steps == updates
     model.eval().requires_grad_(False)
-    meta = dict(seed=seed, mode=mode, updates=updates, lr=lr, device=device,
+    meta = dict(seed=seed, mode=mode, updates=updates, lr=lr, width=width, device=device,
                 params=sum(p.numel() for p in model.parameters()), state_bytes=state_bytes(model),
                 train_loss=round(loss, 5), train_seconds=round(seconds, 1))
     reference = {}
@@ -151,17 +224,18 @@ def summarize(paths, reference='binary'):
         with open(path) as f:
             for line in f:
                 r = json.loads(line)
-                table[r['mode'], r['updates'], r['lr'], r['age']][r['seed']] = r
+                width = r.get('width', WIDTH)
+                table[r['mode'], width, r['updates'], r['lr'], r['age']][r['seed']] = r
     out = []
-    for (mode, updates, lr, age), by_seed in sorted(table.items()):
+    for (mode, width, updates, lr, age), by_seed in sorted(table.items()):
         gaps = {s: best_probe(r)[1] - r['accuracy'] for s, r in by_seed.items()}
-        row = dict(mode=mode, updates=updates, lr=lr, age=age, seeds=len(by_seed),
+        row = dict(mode=mode, width=width, updates=updates, lr=lr, age=age, seeds=len(by_seed),
                    backbone=sum(r['accuracy'] for r in by_seed.values()) / len(by_seed),
                    both=sum(r['both'] for r in by_seed.values()) / len(by_seed),
                    probe=sum(best_probe(r)[1] for r in by_seed.values()) / len(by_seed),
                    probe_names=sorted({best_probe(r)[0] for r in by_seed.values()}),
                    gap=bootstrap(list(gaps.values())))
-        ref = table.get((reference, updates, lr, age), {})
+        ref = table.get((reference, width, updates, lr, age), {})
         shared = sorted(set(ref) & set(by_seed))
         if mode != reference and shared:
             diff = [best_probe(ref[s])[1] - ref[s]['accuracy'] - gaps[s] for s in shared]
@@ -177,6 +251,7 @@ def main():
     parser.add_argument('--updates', type=int, default=256)
     parser.add_argument('--ages', nargs='+', type=int, default=[4, 16, 32, 64])
     parser.add_argument('--lr', type=float, default=0.003)
+    parser.add_argument('--width', type=int, default=WIDTH)
     parser.add_argument('--device', default='cpu', choices=['cpu', 'cuda'])
     parser.add_argument('--summarize', nargs='+', metavar='JSONL')
     args = parser.parse_args()
@@ -188,7 +263,7 @@ def main():
         raise ValueError('the first age must be 4: it fits the transfer reference')
     for seed in args.seeds:
         for mode in args.modes:
-            for record in run(mode, seed, args.updates, args.ages, args.lr, args.device):
+            for record in run(mode, seed, args.updates, args.ages, args.lr, args.device, width=args.width):
                 print(json.dumps(record, allow_nan=False), flush=True)
 
 
