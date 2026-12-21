@@ -134,6 +134,62 @@ class TestMultiAgentSoma(unittest.TestCase):
         self.assertIsNotNone(model.bus_out[0].weight.grad)
         self.assertIsNotNone(model.bus_in[1].weight.grad)
 
+    def test_gated_bus_zero_init_matches_isolated_and_learns(self):
+        torch.manual_seed(6)
+        fast = SomaCoreConfig(width=16, num_hidden_layers=1, dynamic_decay=False)
+        slow = SomaCoreConfig(width=16, num_hidden_layers=1, dynamic_decay=False)
+        ungated = MultiAgentSoma([fast, slow], bus_width=32, gated_bus=False)
+        gated = MultiAgentSoma([fast, slow], bus_width=32, gated_bus=True, bus_gate_init=0.0)
+        gated.load_state_dict(ungated.state_dict(), strict=False)
+
+        x = torch.randn(2, 8, 16)
+        gated.eval()
+        collab_outs, _, _, collab_bus = gated(x, collaborative=True)
+        iso_outs, _, _, _ = gated(x, collaborative=False)
+        self.assertTrue(torch.equal(collab_outs[0], iso_outs[0]))
+        self.assertTrue(torch.equal(collab_outs[1], iso_outs[1]))
+        self.assertTrue(torch.all((collab_bus == 0) | (collab_bus == 1)))
+
+        # Budget reports extra scale params without adding SRAM state bytes.
+        u_budget = ungated.report_budget(weight_bytes=1, state_element_bytes=2)
+        g_budget = gated.report_budget(weight_bytes=1, state_element_bytes=2)
+        self.assertEqual(g_budget['params'], u_budget['params'] + 2 * 16)
+        self.assertEqual(g_budget['state_bytes_per_session'], u_budget['state_bytes_per_session'])
+        self.assertEqual(g_budget['total_bus_bytes_per_step'], u_budget['total_bus_bytes_per_step'])
+
+        # Step 0 backward gives nonzero gradient to bus_scale; after opening gate,
+        # bus_in/bus_out receive nonzero gradients and collaborative diverges.
+        gated.train()
+        outs, _, _, _ = gated(x, collaborative=True)
+        loss = outs[0].pow(2).mean() + outs[1].pow(2).mean()
+        loss.backward()
+        self.assertIsNotNone(gated.bus_scale[0].grad)
+        self.assertGreater(gated.bus_scale[0].grad.abs().sum().item(), 0.0)
+        with torch.no_grad():
+            for s in gated.bus_scale:
+                s.fill_(0.5)
+        gated.zero_grad(set_to_none=True)
+        outs_open, _, _, _ = gated(x, collaborative=True)
+        (outs_open[0].pow(2).mean() + outs_open[1].pow(2).mean()).backward()
+        self.assertGreater(gated.bus_in[0].weight.grad.abs().sum().item(), 0.0)
+        self.assertGreater(gated.bus_out[1].weight.grad.abs().sum().item(), 0.0)
+
+        # Streaming matches full forward with gated bus enabled and open.
+        gated.eval()
+        full_open, _, _, full_bus = gated(x, collaborative=True)
+        state = None
+        chunks = [[], []]
+        bus_chunks = []
+        for t in range(x.size(1)):
+            outs_t, state, _, bus_t = gated(x[:, t:t + 1], state, collaborative=True)
+            chunks[0].append(outs_t[0])
+            chunks[1].append(outs_t[1])
+            bus_chunks.append(bus_t)
+        self.assertTrue(torch.allclose(full_open[0], torch.cat(chunks[0], dim=1), atol=1e-5))
+        self.assertTrue(torch.allclose(full_open[1], torch.cat(chunks[1], dim=1), atol=1e-5))
+        self.assertTrue(torch.equal(full_bus, torch.cat(bus_chunks, dim=1)))
+        self.assertGreater((full_open[0] - iso_outs[0]).abs().max().item(), 0.0)
+
 
 if __name__ == '__main__':
     unittest.main()

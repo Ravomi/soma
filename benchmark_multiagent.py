@@ -35,6 +35,29 @@ EVENT_QUERY = 2
 
 DEFAULT_BUS_WIDTHS = (16, 32, 64)
 ALL_MODES = ('mono', 'multi_collab', 'multi_iso')
+ALL_STREAM_MODES = ('homogeneous', 'complementary')
+
+
+def split_complementary_views(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Split an interest event stream into complementary partial observations.
+
+    Agent 0 (fast / readout target) observes NOISE and QUERY steps only; WRITE
+    steps are masked to zeros. Agent 1 (slow / attribute memory) observes WRITE
+    steps only; NOISE and QUERY steps are masked to zeros.
+    """
+    is_write = x[..., EVENT_WRITE:EVENT_WRITE + 1] > 0.5
+    x_agent0 = torch.where(is_write, torch.zeros_like(x), x)
+    x_agent1 = torch.where(is_write, x, torch.zeros_like(x))
+    return x_agent0, x_agent1
+
+
+def _prepare_model_input(x: torch.Tensor, *, mode: str, stream_mode: str):
+    if stream_mode == 'homogeneous':
+        return x
+    if stream_mode == 'complementary':
+        x0, x1 = split_complementary_views(x)
+        return x0 if mode == 'mono' else [x0, x1]
+    raise ValueError(f'Unknown stream_mode: {stream_mode}')
 
 
 def count_params(module: nn.Module) -> int:
@@ -195,15 +218,22 @@ class MultiAgentInterestModel(nn.Module):
         bus_width: int,
         *,
         collaborative: bool = True,
+        gated_bus: bool = False,
+        bus_gate_init: float = 0.0,
+        target_agent: int | None = None,
         in_dim: int = INPUT_DIM,
         num_values: int = NUM_VALUES,
         voltage_clamp: float | None = 4.0,
     ):
         super().__init__()
+        if target_agent is not None and target_agent not in (0, 1):
+            raise ValueError('target_agent must be 0, 1, or None')
         self.width = width
         self.num_hidden_layers = num_hidden_layers
         self.bus_width = bus_width
         self.collaborative = collaborative
+        self.gated_bus = gated_bus
+        self.target_agent = target_agent
         self.in_proj = nn.Linear(in_dim, width)
         fast = SomaCoreConfig(
             width=width,
@@ -219,8 +249,14 @@ class MultiAgentInterestModel(nn.Module):
             voltage_clamp=voltage_clamp,
             decay_init_range=(2.0, 4.0),
         )
-        self.multi = MultiAgentSoma([fast, slow], bus_width=bus_width)
-        self.head = nn.Linear(2 * width, num_values)
+        self.multi = MultiAgentSoma(
+            [fast, slow],
+            bus_width=bus_width,
+            gated_bus=gated_bus,
+            bus_gate_init=bus_gate_init,
+        )
+        head_in = width if target_agent is not None else 2 * width
+        self.head = nn.Linear(head_in, num_values)
 
     @property
     def bus_bytes_per_step(self) -> int:
@@ -235,10 +271,16 @@ class MultiAgentInterestModel(nn.Module):
         ]
 
     def forward(self, x):
-        h = self.in_proj(x)
+        if isinstance(x, (list, tuple)):
+            h = [self.in_proj(view) for view in x]
+        else:
+            h = self.in_proj(x)
         outputs, _, rates, _ = self.multi(h, collaborative=self.collaborative)
-        joined = torch.cat(outputs, dim=-1)
-        return self.head(joined), rates.mean()
+        if self.target_agent is not None:
+            feat = outputs[self.target_agent]
+        else:
+            feat = torch.cat(outputs, dim=-1)
+        return self.head(feat), rates.mean()
 
 
 def find_matched_mono_width(
@@ -290,6 +332,9 @@ def evaluate_model(
     batch: int,
     seq_len: int,
     device: str | torch.device,
+    *,
+    mode: str = 'mono',
+    stream_mode: str = 'homogeneous',
 ) -> dict:
     model.eval()
     with torch.no_grad():
@@ -299,7 +344,8 @@ def evaluate_model(
             seed=seed,
             device=device,
         )
-        logits, spike_rate = model(x)
+        model_input = _prepare_model_input(x, mode=mode, stream_mode=stream_mode)
+        logits, spike_rate = model(model_input)
         query_mask = stable_mask | drift_mask
         if query_mask.any():
             loss = F.cross_entropy(logits[query_mask], targets[query_mask]).item()
@@ -329,18 +375,49 @@ def run_single(
     seq_len: int,
     lr: float,
     device: str | torch.device,
+    *,
+    gated_bus: bool = False,
+    bus_gate_init: float = 0.0,
+    stream_mode: str = 'homogeneous',
 ) -> dict:
+    if stream_mode not in ALL_STREAM_MODES:
+        raise ValueError(f'Unknown stream_mode: {stream_mode}')
+    target_agent = 0 if stream_mode == 'complementary' else None
     torch.manual_seed(seed)
     if mode == 'mono':
-        ref_multi = MultiAgentInterestModel(width, layers, bus_width, collaborative=True)
+        ref_multi = MultiAgentInterestModel(
+            width,
+            layers,
+            bus_width,
+            collaborative=True,
+            gated_bus=gated_bus,
+            bus_gate_init=bus_gate_init,
+            target_agent=target_agent,
+        )
         matched_width = find_matched_mono_width(count_params(ref_multi), layers)
         model = MonoInterestModel(matched_width, layers).to(device)
         reported_bus_width = 0
     elif mode == 'multi_collab':
-        model = MultiAgentInterestModel(width, layers, bus_width, collaborative=True).to(device)
+        model = MultiAgentInterestModel(
+            width,
+            layers,
+            bus_width,
+            collaborative=True,
+            gated_bus=gated_bus,
+            bus_gate_init=bus_gate_init,
+            target_agent=target_agent,
+        ).to(device)
         reported_bus_width = bus_width
     elif mode == 'multi_iso':
-        model = MultiAgentInterestModel(width, layers, bus_width, collaborative=False).to(device)
+        model = MultiAgentInterestModel(
+            width,
+            layers,
+            bus_width,
+            collaborative=False,
+            gated_bus=gated_bus,
+            bus_gate_init=bus_gate_init,
+            target_agent=target_agent,
+        ).to(device)
         reported_bus_width = bus_width
     else:
         raise ValueError(f'Unknown mode: {mode}')
@@ -355,7 +432,8 @@ def run_single(
             seed=base_train_seed + step,
             device=device,
         )
-        logits, _ = model(x)
+        model_input = _prepare_model_input(x, mode=mode, stream_mode=stream_mode)
+        logits, _ = model(model_input)
         query_mask = stable_mask | drift_mask
         if not query_mask.any():
             continue
@@ -366,10 +444,20 @@ def run_single(
         optimizer.step()
 
     test_seed = seed * 100000 + 99999
-    metrics = evaluate_model(model, test_seed, max(batch, 8), seq_len, device)
+    metrics = evaluate_model(
+        model,
+        test_seed,
+        max(batch, 8),
+        seq_len,
+        device,
+        mode=mode,
+        stream_mode=stream_mode,
+    )
 
     return {
         'mode': mode,
+        'stream_mode': stream_mode,
+        'gated_bus': bool(gated_bus) if mode != 'mono' else False,
         'seed': seed,
         'width': model.width,
         'layers': layers,
@@ -398,6 +486,23 @@ def parse_args(argv=None):
         nargs='+',
         type=int,
         default=list(DEFAULT_BUS_WIDTHS),
+    )
+    parser.add_argument(
+        '--gated-bus',
+        action='store_true',
+        help='Enable learnable per-channel zero-init bus reception scaling.',
+    )
+    parser.add_argument(
+        '--bus-gate-init',
+        type=float,
+        default=0.0,
+        help='Initial value for bus_scale when --gated-bus is set.',
+    )
+    parser.add_argument(
+        '--stream-mode',
+        choices=ALL_STREAM_MODES,
+        default='homogeneous',
+        help='homogeneous (shared input) or complementary (partial views, target readout).',
     )
     parser.add_argument('--steps', type=int, default=200)
     parser.add_argument('--batch', type=int, default=32)
@@ -430,6 +535,9 @@ def main(argv=None):
                     seq_len=seq_len,
                     lr=args.lr,
                     device=args.device,
+                    gated_bus=args.gated_bus,
+                    bus_gate_init=args.bus_gate_init,
+                    stream_mode=args.stream_mode,
                 )
                 line = json.dumps(record, sort_keys=False)
                 lines.append(line)

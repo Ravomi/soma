@@ -157,6 +157,8 @@ class MultiAgentSoma(nn.Module):
         bus_width: int = 64,
         *,
         hard_sigmoid: bool = False,
+        gated_bus: bool = False,
+        bus_gate_init: float = 0.0,
     ):
         super().__init__()
         if len(agent_configs) < 2:
@@ -170,6 +172,7 @@ class MultiAgentSoma(nn.Module):
         self.width = agent_configs[0].width
         self.bus_width = bus_width
         self.hard_sigmoid = hard_sigmoid
+        self.gated_bus = gated_bus
         self.agents = nn.ModuleList(SomaCore(cfg) for cfg in agent_configs)
         self.bus_out = nn.ModuleList(
             nn.Linear(self.width, bus_width, bias=False) for _ in agent_configs
@@ -177,6 +180,13 @@ class MultiAgentSoma(nn.Module):
         self.bus_in = nn.ModuleList(
             nn.Linear(bus_width, self.width, bias=False) for _ in agent_configs
         )
+        if gated_bus:
+            self.bus_scale = nn.ParameterList(
+                nn.Parameter(torch.full((self.width,), float(bus_gate_init)))
+                for _ in agent_configs
+            )
+        else:
+            self.bus_scale = None
 
     @property
     def bus_bytes_per_step(self):
@@ -220,7 +230,10 @@ class MultiAgentSoma(nn.Module):
                 x_t = agent_inputs[i][:, t:t + 1]
                 if collaborative:
                     other_bus = (total_bus - prev_bus[i]).unsqueeze(1)
-                    x_t = x_t + self.bus_in[i](other_bus)
+                    bus_msg = self.bus_in[i](other_bus)
+                    if self.bus_scale is not None:
+                        bus_msg = self.bus_scale[i] * bus_msg
+                    x_t = x_t + bus_msg
                 h_t, agent_states[i], rates_t, events_t = self.agents[i](
                     x_t, agent_states[i], return_events=True
                 )
