@@ -1,31 +1,41 @@
 \subsection{Main Comparison at 768 B State (E1 \& E2)}
-Table~\ref{tab:e1_summary} summarizes the accessibility gap ($\text{best pre-query probe} - \text{backbone single-query accuracy}$) across all five modes at $768\text{ B}$ state ($W=48$).
-For reference, exploratory 3-seed binary Soma achieves $\exploratory{89.8\%}$ backbone / $\exploratory{99.4\%}$ L1V probe at $d=4$ and $\exploratory{50.0\%}$ backbone / $\exploratory{70.5\%}$ L1V probe at $d=64$ (CPU reproduction on seed $42$: $\exploratory{88.67\%} \to \exploratory{49.80\%}$ backbone).
+Table~\ref{tab:e1_summary} reports the confirmatory 10-seed results (seeds 51--60) at retention distance $64$ across training budgets $U \in \{256, 1024, 4096\}$ and learning rates $\{0.001, 0.003, 0.01\}$ (each mode shown at its highest-backbone learning rate per budget, or at $U=256$ where Soma backbone stays near chance, its best probe LR).
 
 \begin{table}[t]
 \centering
-\caption{Confirmatory cross-architecture comparison at $768\text{ B}$ FP32 state (seeds 51--60, best learning rate per mode/budget). Placeholder values will be populated by \texttt{paper/scripts/export\_tables.py} once E1/E2 finishes.}
+\caption{Confirmatory cross-architecture comparison at $768\text{ B}$ FP32 state (seeds 51--60, distance $64$, 95\% seed-bootstrap CI). Data from \texttt{out/neurips/e1/grid-v1/summary.jsonl}.}
 \label{tab:e1_summary}
 \small
-\begin{tabular}{@{}lccccccc@{}}
+\begin{tabular}{@{}lcccccc@{}}
 \toprule
-Model ($768\text{ B}$ state) & Params & Best LR & \multicolumn{2}{c}{Distance 4 (\%)} & \multicolumn{2}{c}{Distance 64 (\%)} & Gap @64 (95\% CI) \\
-\cmidrule(lr){4-5} \cmidrule(lr){6-7}
- & & & Backbone & Best Probe & Backbone & Best Probe & (pp) \\
+Model ($768\text{ B}$ state) & Params & Updates ($U$) & Best LR & Backbone (\%) & Best Probe (\%) & Gap @64 (95\% CI, pp) \\
 \midrule
-Soma (binary)     & 14,544 & \pending{lr} & \pending{--} & \pending{--} & \pending{--} & \pending{--} & \pending{--} \\
-Soma (four-level) & 14,544 & \pending{lr} & \pending{--} & \pending{--} & \pending{--} & \pending{--} & \pending{--} \\
-Soma (continuous) & 14,544 & \pending{lr} & \pending{--} & \pending{--} & \pending{--} & \pending{--} & \pending{--} \\
-LSTM ($W=48$)     & 42,864 & \pending{lr} & \pending{--} & \pending{--} & \pending{--} & \pending{--} & \pending{--} \\
-GRU ($2W=96$)     & 91,968 & \pending{lr} & \pending{--} & \pending{--} & \pending{--} & \pending{--} & \pending{--} \\
+Soma (binary)     & 14,544 & 256  & 0.003 & 50.22 & 66.75 & 16.52 [12.94, 20.26] \\
+Soma (four-level) & 14,544 & 256  & 0.003 & 50.07 & 74.37 & 24.30 [22.83, 25.99] \\
+Soma (continuous) & 14,544 & 256  & 0.003 & 50.05 & 78.87 & 28.82 [25.30, 31.14] \\
+LSTM ($W=48$)     & 42,864 & 256  & 0.01  & 92.27 & 98.94 &  6.67 [ 1.93, 11.95] \\
+GRU ($2W=96$)     & 91,968 & 256  & 0.01  & 95.73 & 99.94 &  4.21 [ 0.02, 10.24] \\
+\midrule
+Soma (binary)     & 14,544 & 1024 & 0.01  & 70.84 & 89.74 & 18.90 [12.51, 25.19] \\
+Soma (four-level) & 14,544 & 1024 & 0.01  & 62.40 & 88.16 & 25.76 [21.70, 29.51] \\
+Soma (continuous) & 14,544 & 1024 & 0.001 & 52.06 & 83.06 & 31.00 [29.51, 32.60] \\
+LSTM ($W=48$)     & 42,864 & 1024 & 0.01  & 97.58 & 100.00 & 2.42 [ 0.57,  4.88] \\
+GRU ($2W=96$)     & 91,968 & 1024 & 0.01  & 99.79 & 100.00 & 0.21 [ 0.00,  0.46] \\
+\midrule
+Soma (binary)     & 14,544 & 4096 & 0.01  & 98.27 & 99.34 &  1.06 [ 0.06,  2.10] \\
+Soma (four-level) & 14,544 & 4096 & 0.01  & 96.37 & 98.87 &  2.50 [ 0.03,  6.59] \\
+Soma (continuous) & 14,544 & 4096 & 0.01  & 95.90 & 98.94 &  3.04 [ 0.40,  6.74] \\
+LSTM ($W=48$)     & 42,864 & 4096 & 0.01  & 98.68 & 100.00 & 1.32 [ 0.00,  3.20] \\
+GRU ($2W=96$)     & 91,968 & 4096 & 0.01  & 99.73 & 100.00 & 0.27 [ 0.00,  0.82] \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\paragraph{Budget robustness (E2).}
-To test whether silent memory is merely an under-training artifact, we evaluate updates $U \in \{256, 1024, 4096\}$ across learning rates $\{0.001, 0.003, 0.01\}$.
-\pending{Insert Figure: accessibility gap at distance 64 vs.\ training updates $U$ for each architecture.}
+\paragraph{Kill-criteria outcome (E1/E2).}
+At $U=4096, \text{lr}=0.01$, binary Soma closes the gap to $1.06\text{ pp}$ at distance $64$ and reaches $97.23\%$ backbone accuracy ($98.29\%$ probe, gap $1.06\text{ pp}$ $[0.02, 2.27]$) even at distance $128$.
+Paired differences at distance $64$ are $\text{binary} - \text{GRU} = +0.79\text{ pp}$ $[-0.35, +2.01]$ and $\text{binary} - \text{LSTM} = -0.25\text{ pp}$ $[-2.51, +1.65]$, both spanning zero.
+Moreover, during intermediate training ($U=256$ and $U=1024$), continuous communication exhibits a \emph{larger} gap than binary communication, contradicting the hypothesis that binary thresholding is the cause of delayed readout.
+We therefore reject \textbf{H2} and conclude that the gap reflects a slower representation-before-readout optimization trajectory rather than an architectural memory lock-in.
 
 \subsection{State-Budget Scaling and Diagonal SSM Baseline (E7)}
-To avoid single-point capacity artifacts, \texttt{benchmark\_silent.py --width} sweeps $W \in \{12, 24, 48, 96, 192\}$ ($192\text{ B}$ to $3{,}072\text{ B}$ FP32 state) across binary Soma, continuous Soma, LSTM, GRU, and the diagonal linear SSM.
-\pending{Insert Figure: accessibility gap at distance 64 vs.\ state bytes ($192\text{ B}$--$3\text{ KiB}$).}
+\pending{Halted per E1/E2 kill criteria (issue \#43 closed as not planned).}

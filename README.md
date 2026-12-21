@@ -54,12 +54,12 @@ Python 3.12 ｜ PyTorch ｜ CPU / Apple Silicon / CUDA
 
 | ID | Issue | 问题 | 脚本 | 状态 |
 | --- | --- | --- | --- | --- |
-| E1 / E2 | [#38](https://github.com/Ravomi/soma/issues/38) | 768 B 状态下二值 Soma 缺口是否大于 LSTM/GRU？是否随更新步数与学习率消失？ | [benchmark_silent.py](benchmark_silent.py) | 代码就绪，未运行 |
-| E3 | [#39](https://github.com/Ravomi/soma/issues/39) | 冻结主干，仅用距离 4/16/32 训练距离无关读出，能否恢复距离 64 单题准确率？ | [experiments/neurips/e3_readout.py](experiments/neurips/e3_readout.py) | 代码就绪，未运行 |
-| E4 | [#41](https://github.com/Ravomi/soma/issues/41) | 缺口来自二值传出还是减法复位（`*-noreset` 析因）？读出方向如何随距离漂移？ | [benchmark_silent.py](benchmark_silent.py)、[experiments/neurips/e4_geometry.py](experiments/neurips/e4_geometry.py) | 代码就绪，未运行 |
-| E5 | [#40](https://github.com/Ravomi/soma/issues/40) | 缺口是否扩展到更大宽度/层数与自然文本（PG-19 / enwik8、MQAR、SpikeGPT-216M）？ | 未编写 | 未编写 |
-| E6 | [#42](https://github.com/Ravomi/soma/issues/42) | 能否以接近二值的通信量做最小修复并胜过等参加宽 Soma？ | 未编写 | 阻塞（依赖 E3 / E4） |
-| E7 | [#43](https://github.com/Ravomi/soma/issues/43) | 缺口如何随状态字节（192 B–3 KiB）变化？对角线性 SSM 表现如何？ | [benchmark_silent.py](benchmark_silent.py)（`--width`、`ssm`） | 代码就绪，未运行 |
+| E1 / E2 | [#38](https://github.com/Ravomi/soma/issues/38) | 768 B 状态下二值 Soma 缺口是否大于 LSTM/GRU？是否随更新步数与学习率消失？ | [benchmark_silent.py](benchmark_silent.py) | **已完成（触发止损）** |
+| E3 | [#39](https://github.com/Ravomi/soma/issues/39) | 冻结主干，仅用距离 4/16/32 训练距离无关读出，能否恢复距离 64 单题准确率？ | [experiments/neurips/e3_readout.py](experiments/neurips/e3_readout.py) | 止损关闭（`not planned`） |
+| E4 | [#41](https://github.com/Ravomi/soma/issues/41) | 缺口来自二值传出还是减法复位（`*-noreset` 析因）？读出方向如何随距离漂移？ | [benchmark_silent.py](benchmark_silent.py)、[experiments/neurips/e4_geometry.py](experiments/neurips/e4_geometry.py) | 止损关闭（`not planned`） |
+| E5 | [#40](https://github.com/Ravomi/soma/issues/40) | 缺口是否扩展到更大宽度/层数与自然文本（PG-19 / enwik8、MQAR、SpikeGPT-216M）？ | 未编写 | 止损关闭（`not planned`） |
+| E6 | [#42](https://github.com/Ravomi/soma/issues/42) | 能否以接近二值的通信量做最小修复并胜过等参加宽 Soma？ | 未编写 | 止损关闭（`not planned`） |
+| E7 | [#43](https://github.com/Ravomi/soma/issues/43) | 缺口如何随状态字节（192 B–3 KiB）变化？对角线性 SSM 表现如何？ | [benchmark_silent.py](benchmark_silent.py)（`--width`、`ssm`） | 止损关闭（`not planned`） |
 
 <a id="start"></a>
 
