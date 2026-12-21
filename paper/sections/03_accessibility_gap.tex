@@ -31,11 +31,27 @@ GRU ($2W=96$)     & 91,968 & 4096 & 0.01  & 99.73 & 100.00 & 0.27 [ 0.00,  0.82]
 \end{tabular}
 \end{table}
 
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_distance.pdf}
+\caption{Backbone (solid) vs.\ best frozen linear probe (dashed) single-query accuracy across retention distances $d \in \{4, 16, 32, 48, 64, 96, 128\}$ at $768\text{ B}$ FP32 state (seeds 51--60, best-backbone LR per mode and budget). At $U=256$ (left), both binary and continuous Soma show a large decoding--usage gap while LSTM and GRU already achieve high backbone accuracy; at $U=4096$ (right), all families converge near ceiling with negligible gap.}
+\label{fig:distance}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\textwidth]{figures/fig2_budget.pdf}
+\caption{Accessibility gap ($\text{probe} - \text{backbone}$) at retention distance $64$ across training budgets $U \in \{256, 1024, 4096\}$ for all five matched-state modes (best-backbone LR per budget; error bars show 95\% seed-bootstrap CIs over seeds 51--60). Points are slightly offset horizontally for readability. Across $U=256$ and $U=1024$, continuous communication exhibits a larger gap than binary spiking; by $U=4096$, all five modes collapse near zero.}
+\label{fig:budget}
+\end{figure}
+
 \paragraph{Kill-criteria outcome (E1/E2).}
+Figures~\ref{fig:distance} and~\ref{fig:budget} visualize the full trajectory across retention distances and training budgets.
 At $U=4096, \text{lr}=0.01$, binary Soma closes the gap to $1.06\text{ pp}$ at distance $64$ and reaches $97.23\%$ backbone accuracy ($98.29\%$ probe, gap $1.06\text{ pp}$ $[0.02, 2.27]$) even at distance $128$.
 Paired differences at distance $64$ are $\text{binary} - \text{GRU} = +0.79\text{ pp}$ $[-0.35, +2.01]$ and $\text{binary} - \text{LSTM} = -0.25\text{ pp}$ $[-2.51, +1.65]$, both spanning zero.
 Moreover, during intermediate training ($U=256$ and $U=1024$), continuous communication exhibits a \emph{larger} gap than binary communication, contradicting the hypothesis that binary thresholding is the cause of delayed readout.
 We therefore reject \textbf{H2} and conclude that the gap reflects a slower representation-before-readout optimization trajectory rather than an architectural memory lock-in.
 
 \subsection{State-Budget Scaling and Diagonal SSM Baseline (E7)}
-\pending{Halted per E1/E2 kill criteria (issue \#43 closed as not planned).}
+Following our pre-specified kill criteria, the planned state-budget sweep ($192\text{ B}$--$3\text{ KiB}$) and diagonal linear SSM comparison were halted after E1/E2 rejected \textbf{H2} at $768\text{ B}$.
+We report this negative outcome at the primary state budget without extrapolating to untested widths or SSM architectures.

@@ -22,9 +22,7 @@ Because high probe accuracy alone does not prove causal use by the model~\citep{
     \item[\textbf{H4}] \textbf{Distance-agnostic recoverability:} A linear readout trained only at short distances ($4, 16, 32$) on the frozen backbone improves held-out distance-$64$ single-query accuracy over both the original backbone and a key-only bias, while label-shuffled and cross-prefix permuted controls do not.
 \end{enumerate}
 
-\paragraph{Planned contributions.}
+\paragraph{Contributions.}
 (1) A state-byte-matched diagnostic protocol separating storage, transmission, and readout (\S\ref{sec:setup});
-(2) Cross-architecture scaling laws of the accessibility gap across recurrent families (\S\ref{sec:gap});
-(3) Factorial mechanism ablations, readout geometry analysis, and a sub-threshold transmission bound (\S\ref{sec:mechanism});
-(4) Frozen readout recovery and minimal communication-accounted fixes (\S\ref{sec:recovery});
-(5) Validation beyond synthetic streams on MQAR, SpikeGPT-216M, and byte-level natural text (\S\ref{sec:scaling}).
+(2) Confirmatory cross-architecture scaling results and convergence figures ($10$ fresh seeds, $450$ runs) showing that the accessibility gap is a transient optimization effect rather than a spike-specific lock-in (\S\ref{sec:gap});
+(3) An informal sub-threshold transmission proposition alongside the pre-specified mechanism, readout-recovery, and external-validity protocols documented for reproducibility (\S\ref{sec:mechanism}--\S\ref{sec:scaling}).

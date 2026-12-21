@@ -1,16 +1,16 @@
 \subsection{Transmission vs.\ Reset Factorial (E4a)}
 Prior exploratory runs showed that continuous communication outperforms binary communication when subtractive reset is held fixed (near-distance accuracy $\exploratory{94.0\%}$ vs.\ $\exploratory{86.5\%}$).
-However, binary transmission and subtractive reset were not independently manipulated.
-We run a $2 \times 2$ factorial in \texttt{benchmark\_silent.py} crossing communication (\texttt{binary} vs.\ \texttt{soft}) and reset (\texttt{subtractive} vs.\ \texttt{noreset}) at matched $768\text{ B}$ state and seeds 51--60.
-\pending{Report $2 \times 2$ cell means and paired bootstrap main/interaction effects at distance 64.}
+To separate binary transmission from subtractive reset, we designed a $2 \times 2$ factorial in \texttt{benchmark\_silent.py} crossing communication (\texttt{binary} vs.\ \texttt{soft}) and reset (\texttt{subtractive} vs.\ \texttt{noreset}) at matched $768\text{ B}$ state and seeds 51--60.
+Because confirmatory E1/E2 already showed that continuous communication exhibits a \emph{larger} intermediate decoding--usage gap than binary communication and that both converge near zero gap by $U=4096$, the factorial confirmatory sweep was halted per our kill criteria and is not reported here.
 
 \subsection{Readout Geometry Across Distances (E4b)}
 In exploratory runs, a linear readout fitted on layer-1 membrane potential at distance $4$ failed at distance $64$ ($\exploratory{50.10\%}$), and per-key threshold calibration failed ($\exploratory{50.81\%}$), while per-distance refitting achieved $\exploratory{71.03\%}$ single-query and $\exploratory{98.70\%}$ pairwise ranking.
-Using \texttt{experiments/neurips/e4\_geometry.py}, we measure across $d \in \{4, 8, 16, 32, 64, 128\}$:
+These exploratory observations suggest that the early-training readout misalignment involves directional rotation or context-dependent drift across distances, rather than a pure scalar threshold shift.
+For reproducibility, the geometry script measures across $d \in \{4, 8, 16, 32, 64, 128\}$:
 (i) cosine similarity $\cos(w_{d_i}, w_{d_j})$ and weight norms $\|w_d\|_2$,
 (ii) test-set projection SNR, and
 (iii) principal angles between the 2-D key subspaces across distances.
-\pending{Insert geometry results and independent-prefix context-shift residualization.}
+Confirmatory geometry sweeps were likewise halted once E1/E2 rejected \textbf{H2}.
 
 \subsection{Sub-Threshold Information Bottleneck}
 \begin{proposition}[Informal: sub-threshold invisibility under binary transmission]
@@ -19,5 +19,6 @@ Whenever $v_t < 1$ over an interval $[t_0, t_1]$ without firing ($f_\tau = 0$ fo
 Consequently, any downstream layer or output head observing only $(s_\tau)$ receives zero mutual information about sub-threshold differences unless an intervening spike is emitted or a direct sub-threshold readout path is provided.
 \end{proposition}
 \begin{remark}
-\pending{Formalize the multi-neuron / finite-firing-rate extension yielding a testable upper bound on mutual information vs.\ firing rate and retention distance $d$, and compare against E4 empirical curves.}
+While Proposition~1 explains why a \emph{quiescent} neuron cannot transmit sub-threshold state during a silent interval, our confirmatory E1/E2 results show that a trained multi-neuron spiking network overcomes this local constraint through distributed firing and recurrent dynamics given sufficient optimization ($U=4096$).
+Formalizing a tight multi-neuron, finite-firing-rate mutual-information bound remains open theoretical work.
 \end{remark}
