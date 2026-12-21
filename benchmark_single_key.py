@@ -40,8 +40,9 @@ class SingleKeySomaLM(nn.Module):
 def make_episodes(count, max_dist, seed, *, min_dist=1, overwrite=False):
     """Build single-key sequences with zero distractor keys.
 
-    If ``overwrite`` is True, a second random write happens halfway through so
-    we can separate pure retention from overwrite interference.
+    If ``overwrite`` is True, sample two independent bits. The write gap is one
+    or two steps independent of retention distance, including the evaluation
+    gap of two even for immediate queries.
     """
     rng = random.Random(seed)
     rows = []
@@ -50,9 +51,9 @@ def make_episodes(count, max_dist, seed, *, min_dist=1, overwrite=False):
     for _ in range(count):
         dist = rng.randint(min_dist, max_dist)
         bit = rng.randrange(2)
-        if overwrite and dist >= 2:
+        if overwrite:
             first_bit = rng.randrange(2)
-            pre = rng.randint(1, dist - 1)
+            pre = rng.randint(1, 2)
             row = [first_bit] + [PAD_TOK] * (pre - 1) + [bit] + [PAD_TOK] * (dist - 1) + [QUERY, ANS_0 + bit]
         else:
             row = [bit] + [PAD_TOK] * (dist - 1) + [QUERY, ANS_0 + bit]
@@ -218,7 +219,7 @@ def main():
     parser.add_argument('--batch', type=int, default=64)
     parser.add_argument('--eval-count', type=int, default=512)
     parser.add_argument('--lr', type=float, default=3e-3)
-    parser.add_argument('--overwrite', action='store_true', help='Prepend an opposite bit write before the final write')
+    parser.add_argument('--overwrite', action='store_true', help='Train with random prior writes and evaluate opposite prior writes')
     parser.add_argument('--hard-sigmoid', action='store_true')
     parser.add_argument('--voltage-clamp', type=float, default=4.0)
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')

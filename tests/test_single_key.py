@@ -3,10 +3,26 @@ from types import SimpleNamespace
 
 import torch
 
-from benchmark_single_key import diagnose_mode, make_fixed_distance_batch
+from benchmark_single_key import diagnose_mode, make_episodes, make_fixed_distance_batch
 
 
 class TestSingleKeyDiagnostic(unittest.TestCase):
+    def test_training_overwrite_covers_eval_at_every_distance(self):
+        for d in (1, 2, 4, 8, 16, 32, 64):
+            with self.subTest(distance=d):
+                rows, distances = make_episodes(128, d, 42, min_dist=d, overwrite=True)
+                self.assertEqual(distances, [d] * len(rows))
+                seen = set()
+                for row in rows:
+                    gap = len(row) - d - 2
+                    self.assertIn(gap, (1, 2))
+                    first, last = row[0], row[gap]
+                    self.assertEqual(row, [first] + [2] * (gap - 1) + [last]
+                                     + [2] * (d - 1) + [3, 4 + last])
+                    seen.add((gap, first, last))
+                self.assertEqual(seen, {(g, a, b) for g in (1, 2)
+                                        for a in (0, 1) for b in (0, 1)})
+
     def test_fixed_distance_shapes(self):
         rows, bits = make_fixed_distance_batch(8, 16, seed=123, overwrite_opposite=False)
         self.assertEqual(rows.shape, (16, 10))
