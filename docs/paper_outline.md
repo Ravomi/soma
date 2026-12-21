@@ -36,6 +36,10 @@ If the gap is not larger than in matched LSTM/GRU baselines, the claim is droppe
 | E3 (#39) | H4: frozen distance-agnostic readout | to be written (protocol EXP-3) | protocol decision rule |
 | E4 | Mechanism: factorial of transmission (binary/continuous) × reset (subtractive/none), matched data and budget | to be written | effect changes only with the manipulated factor |
 | E5 (#40) | Scale and natural data: width 256–1024, 4–8 layers, distance-bucketed byte NLL on PG-19 or enwik8; optionally SHD/psMNIST for the SNN community | to be written; needs a faster recurrence than the Python time loop | H1/H2 direction preserved |
+| E6 | Minimal fix (sub-threshold readout tap, graded spikes at readout only, or learned refresh spikes) with transmitted-bits accounting | to be written | beats an equal-parameter wider Soma at extrapolated distances, else no method claim |
+| E7 | State-budget sweep (192 B to 3 KiB) and a diagonal linear SSM baseline | to be written | gap-vs-bytes curves separate the families |
+
+E5 also covers MQAR and probing the public SpikeGPT-216M checkpoint. The full Chinese plan, venue strategy and reviewer-risk table live in the Obsidian note `Soma/04 NeurIPS 论文方案.md`.
 
 All runs record parameters, state bytes, training loss and wall time per job; raw JSONL is kept per job.
 
@@ -61,7 +65,7 @@ Probing validity (control tasks, amnesic probing, causal interventions); spiking
 
 | Month | Work |
 | --- | --- |
-| 2027-01 | E1 + E2 on CPU (each job seconds to a minute); E3 implementation |
+| 2027-01 | E1 + E2 on CPU (each job seconds to minutes); E3 implementation |
 | 2027-02 | E3, E4; kill/continue decision |
 | 2027-03 | E5 on GPUs |
 | 2027-04 | Writing, figures, related work |
