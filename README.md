@@ -2,9 +2,9 @@
 
 # Soma · 索玛
 
-**从零训练一个脉冲语言模型，研究有限状态下的记忆、遗忘与通信。**
+**有限状态脉冲循环网络中的记忆、遗忘与读出瓶颈研究。**
 
-[项目介绍](#intro) · [快速开始](#start) · [数据介绍](#data) · [模型结构](#model) · [实验记录](#experiments) · [研究路线](#roadmap)
+[项目介绍](#intro) · [当前主线](#mainline) · [快速开始](#start) · [模型结构](#model) · [仓库结构](#layout) · [已有结论](#findings) · [研究路线](#roadmap) · [数据与分词器](#data)
 
 Python 3.12 ｜ PyTorch ｜ CPU / Apple Silicon / CUDA
 
@@ -14,31 +14,60 @@ Python 3.12 ｜ PyTorch ｜ CPU / Apple Silicon / CUDA
 
 # 📌 项目介绍
 
-**核心问题：只靠持续预测下一个 token，有限状态的网络能学会保留哪些信息、何时更新、何时发放脉冲吗？** 我们把二值脉冲看作待检验的设计选择。先在相同参数量、状态维度和训练数据下比较不同通信方式，再单独测量通信量、实际计算和硬件成本。
+**核心问题：一个只有固定大小循环状态的脉冲网络，究竟保留了哪些信息、又为什么没能读出来？**
 
-读到「小明把苹果放在桌子上，然后他……」时，模型怎么知道前面出现过「小明」？
-
-Transformer 可以通过注意力访问先前 token 的表示。Soma 尝试另一种做法：**每读入一个 token，神经元更新一次膜电位，达到阈值就发放脉冲。** 读到「他」时，模型只能依赖当前输入和各层留下的状态。这样的记忆能保留多久？又会忘掉什么？这是 Soma 想用实验回答的问题。
-
-受 [MiniMind](https://github.com/jingyaogong/minimind) 启发，Soma 把模型、数据和训练拆成几个可以独立阅读的 Python 文件。不需要先下载大模型，也不用安装专门的 SNN 框架。用普通笔记本就可以从随机权重开始，观察模型学会续写第一句话。
+读到「小明把苹果放在桌子上，然后他……」时，Transformer 可以直接回头看历史 token 的表示；Soma 采用另一种设定：**每读入一个 token，神经元执行一次膜电位更新，超过阈值就发放二值脉冲并做减法重置。** 读到「他」时，模型只能依赖当前输入和每层固定大小的循环状态。我们把二值脉冲当作待检验的设计选择，在相同状态字节数、参数量和训练数据下对照四级、连续传出以及 LSTM / GRU / 对角线性 SSM。
 
 | 想了解什么？ | 从这里读起 |
 | --- | --- |
-| 阶跃函数如何反向传播？ | [Spike 与 SpikingBlock](model/model_soma.py) |
-| 怎样让模型只学习助手的回答？ | [数据与标签](dataset/lm_dataset.py) |
-| 怎样从零训练和微调？ | [训练循环](trainer/train.py) |
-| 生成时怎样复用神经元状态？ | [自回归生成](eval_llm.py) |
-| 逐 token 生成和整段计算是否一致？ | [单元测试](tests/test_soma.py) |
+| 阶跃函数与脉冲时间循环 | [model/model_soma.py](model/model_soma.py) |
+| NeurIPS 2027 论文大纲与判死线 | [docs/paper_outline.md](docs/paper_outline.md) |
+| 研究协议与统计决策规则 | [docs/neurips_protocol.md](docs/neurips_protocol.md) |
+| 已有探索实验完整日志（Ⅰ–XIII） | [docs/experiment_log.md](docs/experiment_log.md) |
+| 逐 token 推理与整段前向一致性 | [tests/test_soma.py](tests/test_soma.py) |
 
-> 当前是研究原型。仓库附带 4 条预训练文本、2 条对话，不包含训练权重。下面先让小模型记住这几条样本，验证流程，再介绍如何换成自己的语料。示例结果不代表通用对话能力。
+> 当前为**研究原型，不包含已训练权重**。仓库附带的 4 条预训练文本和 2 条对话仅用于验证训练与推理流程，不代表通用语言能力。
+
+<a id="mainline"></a>
+
+# 📌 当前主线：Silent Memory
+
+目标为 **NeurIPS 2027** 论文草案（工作标题：*Silent Memory: Spiking Recurrent Language Models Retain Facts They Cannot Transmit*，见 [docs/paper_outline.md](docs/paper_outline.md)）。核心假说：在二值通信的脉冲循环 LM 中，任务信息会在模型自身输出退化到随机水平之后，仍长期留在阈值下的膜电位中；这种「可解码但未被使用」的缺口大于等状态字节的门控循环网络。
+
+### 已有探索证据（非确认性结果）
+
+以下数据来自 3 个探索性种子（`42`、`44`、`45`），模型为 2 层、宽度 `48`、FP32 单序列状态 `768 B` 的二值 Soma，详见 [docs/experiment_log.md §Ⅻ](docs/experiment_log.md) 与 [docs/calibration26.md](docs/calibration26.md)：
+
+- **距离 64 的可解码缺口**：主干全词表 top-1 单题准确率约 `50%`（GPU §Ⅻ 为 `50.0%`，CPU 复核为 `49.97%`；成对准确率 `2.8%`）；冻结主干后，查询前第一层膜电位线性探针为 `70.5%`（三个种子 `73.2%` / `66.5%` / `71.9%`），一层脉冲探针为 `51.2%`，训练与校准标签打乱 10 次后均值为 `49.9%`。
+- **原路径干预**：仅交换配对中查询前第一层膜电位时，正确与相反答案的 logit 差平均变化在距离 4 为 `−3.35`，在距离 64 仅 `−0.009`。
+- **跨距离读出失败**：固定距离 4 的膜电位读出器直接用于距离 64，单题仅 `50.10%`；按键仅调整阈值也只有 `50.81%`；按距离重拟合单题为 `71.03%`（成对 `42.19%`，配对排序 `98.70%`）。
+
+**这些结果尚不能证明的内容：**
+
+- 探针可解码 ≠ 原主干在使用该信息；
+- 配对排序 `98.70%` 允许同时比较两个反事实样本的相对分数，不等于单样本部署能力；
+- 目前仅为 3 个探索种子的现象，尚未在确认种子（`51–60`）、多训练预算、门控 RNN 基线和自然文本上检验。
+
+### 计划实验（E1–E7，均未运行）
+
+以下实验的完整协议、网格与判死标准见 [docs/neurips_protocol.md](docs/neurips_protocol.md) 与 [experiments/neurips/README.md](experiments/neurips/README.md)。在原始 JSONL 与汇总结果挂到对应 Issue 前，均不视为已有结果。
+
+| ID | Issue | 问题 | 脚本 | 状态 |
+| --- | --- | --- | --- | --- |
+| E1 / E2 | [#38](https://github.com/Ravomi/soma/issues/38) | 768 B 状态下二值 Soma 缺口是否大于 LSTM/GRU？是否随更新步数与学习率消失？ | [benchmark_silent.py](benchmark_silent.py) | 代码就绪，未运行 |
+| E3 | [#39](https://github.com/Ravomi/soma/issues/39) | 冻结主干，仅用距离 4/16/32 训练距离无关读出，能否恢复距离 64 单题准确率？ | [experiments/neurips/e3_readout.py](experiments/neurips/e3_readout.py) | 代码就绪，未运行 |
+| E4 | [#41](https://github.com/Ravomi/soma/issues/41) | 缺口来自二值传出还是减法复位（`*-noreset` 析因）？读出方向如何随距离漂移？ | [benchmark_silent.py](benchmark_silent.py)、[experiments/neurips/e4_geometry.py](experiments/neurips/e4_geometry.py) | 代码就绪，未运行 |
+| E5 | [#40](https://github.com/Ravomi/soma/issues/40) | 缺口是否扩展到更大宽度/层数与自然文本（PG-19 / enwik8、MQAR、SpikeGPT-216M）？ | 未编写 | 未编写 |
+| E6 | [#42](https://github.com/Ravomi/soma/issues/42) | 能否以接近二值的通信量做最小修复并胜过等参加宽 Soma？ | 未编写 | 阻塞（依赖 E3 / E4） |
+| E7 | [#43](https://github.com/Ravomi/soma/issues/43) | 缺口如何随状态字节（192 B–3 KiB）变化？对角线性 SSM 表现如何？ | [benchmark_silent.py](benchmark_silent.py)（`--width`、`ssm`） | 代码就绪，未运行 |
 
 <a id="start"></a>
 
 # 📌 快速开始
 
-## 第 0 步：准备环境
+## 准备环境与验证
 
-以下命令使用 Linux / macOS 和 [uv](https://docs.astral.sh/uv/)，均在仓库根目录执行。
+以下命令在仓库根目录执行，使用 [uv](https://docs.astral.sh/uv/)：
 
 ```bash
 git clone https://github.com/Ravomi/soma.git
@@ -48,100 +77,51 @@ source .venv/bin/activate
 
 # Linux CPU
 uv pip install -r requirements.txt --torch-backend cpu
-
-# macOS Apple Silicon：用下面这行替代上一行
-# uv pip install -r requirements.txt
-
-# NVIDIA GPU：用下面这行替代上一行
-# uv pip install -r requirements.txt --torch-backend auto
+# macOS Apple Silicon：uv pip install -r requirements.txt
+# NVIDIA GPU：uv pip install -r requirements.txt --torch-backend auto
 
 python -m unittest discover -s tests -v
 ```
 
-脚本默认优先 CUDA，否则使用 CPU。Apple Silicon 上可在训练和生成命令后加 `--device mps`；小模型建议也测一次 `--device cpu`。下文的示例在 CPU 上跑通。
-
-## Ⅰ 🛠️ 从零训练
-
-### 1. 预训练（Pretrain）
-
-从 43 万参数的模型开始，任务是给定前文，预测下一个 token。
+运行实验入口冒烟测试（数秒完成，仅校验脚本可执行，不产生科学结论）：
 
 ```bash
+experiments/neurips/run.sh smoke
+```
+
+运行单个 E1 作业，复现 [docs/calibration26.md](docs/calibration26.md) 中种子 `42` 的主干基准（距离 4 单题/成对：`88.67 / 77.54`，距离 64：`49.80 / 3.32`）：
+
+```bash
+python -B benchmark_silent.py --modes binary --seeds 42 --ages 4 64
+```
+
+<details>
+<summary>基础语言模型教程路径（从零预训练 / 对话微调 / 推理）</summary>
+
+```bash
+# 1. 预训练（Nano: width 64, layers 2, 434,496 参数）
 export OMP_NUM_THREADS=4
 python -m trainer.train --device cpu \
     --data dataset/pretrain.jsonl --out out/soma.pt \
     --width 64 --layers 2 --epochs 60 --lr 0.004
-```
 
-看看它学会了怎样续写。程序只打印新生成的部分：
-
-```bash
-python eval_llm.py --model out/soma.pt --prompt '你好'
-```
-
-### 2. 指令微调（SFT）
-
-加载上一步的权重，用对话数据训练。模型会读入用户的问题，但只对助手的回答和结束标记计算损失。
-
-```bash
+# 2. 对话微调（仅对助手回答与 EOS 计算损失；--init 会新建优化器）
 python -m trainer.train --device cpu \
     --data dataset/sft.jsonl --init out/soma.pt \
     --out out/chat.pt --epochs 60 --lr 0.003
-```
 
-`--init` 读取已有模型的结构和权重，重新创建优化器，不是断点续训。每轮结束会替换 `--out` 指定的文件，做对照实验时请使用不同文件名。
-
-## Ⅱ 🚀 模型推理
-
-```bash
+# 3. 推理（默认贪心解码；可加 --temperature 0.8 --limit 64）
+python eval_llm.py --model out/soma.pt --prompt '你好'
 python eval_llm.py --model out/chat.pt --chat --prompt '你好'
 ```
 
-```text
-你好，我是索玛。
-```
+默认优先 CUDA，否则使用 CPU；Apple Silicon 可传 `--device mps`。换用自有语料时，可参考 Micro 默认配置（`--width 256 --layers 4 --batch 8 --length 128 --epochs 1 --lr 0.0003`）。
 
-`--chat` 会加上和微调一致的对话前缀。默认贪心解码；可以用 `--temperature 0.8 --limit 64` 观察采样结果。上面的问题出现在训练集中，试着换一个问法，看看模型还能不能答对。
-
-<a id="data"></a>
-
-# 📌 数据介绍
-
-## Ⅰ Tokenizer
-
-直接使用 MiniMind 的 6400 词表 [tokenizer.json](model/tokenizer.json)，不需要另外下载。`0` 为填充，`1` 和 `2` 分别表示开始和结束。只复用分词器，不加载 MiniMind 的模型参数。
-
-## Ⅱ 预训练数据
-
-UTF-8 JSONL，每行一个独立样本。参考 [pretrain.jsonl](dataset/pretrain.jsonl)。
-
-```json
-{"text":"膜电位达到阈值时，神经元发放脉冲。"}
-```
-
-## Ⅲ 对话数据
-
-参考 [sft.jsonl](dataset/sft.jsonl)。支持多轮 `role` / `content` 文本对话，不处理工具调用。
-
-```json
-{"conversations":[{"role":"user","content":"你是谁？"},{"role":"assistant","content":"我是索玛。"}]}
-```
-
-训练器按行识别格式。标签在数据层左移一次，右侧填充不参与损失。每行只保留前 `--length` 个预测位置，截断后没有监督目标的行会被跳过。长文请先切段，按需要打乱行序，并在训练前单独留出验证集。
-
-换成自己的数据后，可以从默认的 243 万参数配置开始：
-
-```bash
-python -m trainer.train --data /path/to/pretrain.jsonl \
-    --width 256 --layers 4 --batch 8 --length 128 \
-    --epochs 1 --lr 0.0003 --out out/base.pt
-```
+</details>
 
 <a id="model"></a>
 
 # 📌 模型结构
-
-## Ⅰ 一个 token，一个时间步
 
 ```mermaid
 flowchart LR
@@ -149,308 +129,92 @@ flowchart LR
     C -->|每层保留膜电位和脉冲| C
 ```
 
-每个 `SpikingBlock` 里，当前输入与上一步的脉冲共同改变膜电位。下面几行对应 [模型源码](model/model_soma.py) 中的时间循环：
+每个 `SpikingBlock` 将一个 token 作为一个时间步（对应 [model/model_soma.py](model/model_soma.py)）：
 
 ```python
 voltage = decay * voltage + current + self.recurrent(spikes)
-spikes = Spike.apply(voltage - 1.0)
-voltage = voltage - spikes
+drive = voltage - 1.0
+fired = Spike.apply(drive)
+voltage = voltage - fired  # reset is independent of the communication rule
+spikes = self.communicate(drive, fired)
 ```
 
-1. **积累**：`current` 来自归一化后的输入投影，`decay` 是每个神经元独立学习的衰减系数。
-2. **发放**：膜电位达到 1 时输出 1，否则输出 0。每个时间步最多发放一次。
-3. **重置**：发放后减去 1，保留超过阈值的部分。例如积累到 1.3，发放后还剩 0.3。
-4. **读出**：将脉冲线性投影后加回残差流，交给下一层。
-
-阶跃函数几乎处处梯度为零。训练时 `Spike.backward` 用 `1 / (1 + 2|x|)²` 近似它的导数，`x` 为膜电位与阈值的差。梯度沿样本内的时间步反向传播（BPTT）。
-
-## Ⅱ 模型配置
+1. **积累**：`current` 来自归一化输入投影，`decay` 为每神经元独立学习衰减系数。
+2. **发放**：膜电位达到阈值 `1.0` 时 `fired` 为 `1`，否则为 `0`。
+3. **重置**：减法重置保留超阈值残量（如 `1.3 → 0.3`）；与对外通信规则 `communicate` 解耦，方便析因对照。
+4. **读出与反向**：脉冲经线性投影加回残差流。`Spike.backward` 用替代梯度 `1 / (1 + 2|x|)²` 近似阶跃导数（`x = voltage - 1.0`），沿样本时间步执行 BPTT。
 
 | 配置 | 隐藏维度 | 层数 | 参数量 | 单序列循环状态（FP32） |
 | --- | ---: | ---: | ---: | ---: |
-| Nano · 快速示例 | 64 | 2 | 434,496 | 1 KiB |
+| Nano · 示例 | 64 | 2 | 434,496 | 1 KiB |
 | Micro · 默认 | 256 | 4 | 2,427,136 | 8 KiB |
 
-每层只需把两个 `[batch, width]` 张量传给下一个时间步。默认模型单序列的持久状态为 `2 × 4 × 256 × 4 = 8192` 字节，不随历史长度增长。它不包含权重、临时张量和训练时保存的反向传播状态。**状态固定不等于能精确回忆任意长度的历史。**
+默认模型单序列持久状态为 `2 × 4 × 256 × 4 = 8192` 字节，不随历史长度增长（不含权重、临时张量与反向传播缓冲）。**状态固定不等于能精确回忆任意长度的历史**；当前 PyTorch 实现仍执行稠密浮点矩阵运算，不能由发放率推算实际节能。
 
-脉冲是二值的，膜电位、权重和残差流仍为浮点数。当前 PyTorch 实现执行稠密矩阵运算，不会自动跳过零脉冲，不能由发放率推算实际节能比例。
+<a id="layout"></a>
 
-<a id="experiments"></a>
+# 📌 仓库结构
 
-# 📌 实验记录
-
-## Ⅰ 训练吞吐量
-
-Micro，FP32，batch 8，序列长度 128，随机 token。每步包含前向、交叉熵、反向、梯度裁剪和 AdamW 更新。预热 1 步后计时 5 步，共 5120 个预测位置；不含数据加载和保存权重。
-
-| 设备 | 后端 | 两次短测 tokens/s（首次 / 复测） |
-| --- | --- | ---: |
-| Intel Core i9-13900H | CPU，6 线程 | 3,096 / 5,083 |
-| Apple M4 | CPU，4 线程 | 17,446 / 17,837 |
-| Apple M4 | MPS | 13,718 / 12,792 |
-
-用 [benchmark.py](benchmark.py) 复测：
-
-```bash
-python benchmark.py --device cpu --threads 4
-python benchmark.py --device mps --threads 4
+```text
+soma/
+├── model/                 # 核心模型 (model_soma.py)、无词表核心 (model_soma_core.py)、
+│                          #   前缀缓存与关联/事件记忆原型、tokenizer.json
+├── dataset/               # lm_dataset.py、示例 pretrain.jsonl / sft.jsonl
+├── trainer/               # train.py（预训练与助手掩码微调）
+├── eval_llm.py            # 流式生成入口
+├── experiments/neurips/   # NeurIPS 批量启动器 run.sh、e3_readout.py (#39)、e4_geometry.py (#41)
+├── docs/                  # paper_outline.md、neurips_protocol.md、experiment_log.md、
+│                          #   calibration26.md、gate33.md、soma_core_architecture.md
+├── export_soma_c.py       # 副线：无词表 SomaCore 导出为 C99 头文件 (ESP32-S3)
+├── tools/                 # bench_c_step.c 嵌入式单步基准
+├── tests/                 # 单元测试
+└── benchmark_*.py         # 基准与诊断脚本：
+    # 主线：benchmark_silent.py (#38/#41/#43)、benchmark_probe.py (#25)、
+    #       benchmark_calibration.py (#26/#27)、benchmark_credit.py、benchmark_stream.py
+    # 早期与机制诊断：benchmark.py、benchmark_prefix.py (#2)、benchmark_memory.py (#1)、
+    #       benchmark_binding.py (#3)、benchmark_entities.py (#4)、benchmark_text.py (#4)、
+    #       benchmark_overwrite.py (#5/#6)、benchmark_books.py (#7)、benchmark_fusion.py (#8)、
+    #       benchmark_streaming_memory.py (#9)、benchmark_mention.py (#10)、benchmark_dt_decay.py (#12)、
+    #       benchmark_cue_retention.py (#13)、benchmark_compositional.py (#14)、
+    #       benchmark_paraphrase_query.py (#15)、benchmark_local_buffer.py (#16)、
+    #       benchmark_eviction.py (#17)、benchmark_specialization.py (#18)、
+    #       benchmark_topk_read.py (#22)、benchmark_future_rep.py (#23)、
+    #       benchmark_surprise_vs_useful.py (#24)、benchmark_interest.py (#31)、
+    #       benchmark_single_key.py (#33)、benchmark_core_decay.py、benchmark_multiagent.py
 ```
 
-同一台 M4 上，短测中 CPU 比 MPS 快。当前时间循环包含很多小算子，调度开销可能影响结果。样本很短，不能外推到更大模型、长时间训练或其他硬件。
-
-## Ⅱ 小样本记忆实验
-
-按快速开始的命令，在 Apple M4 CPU 上训练 Nano。两阶段各 60 轮，每轮 1 个 batch。
-
-| 阶段 | 最后一轮训练 loss | 最后一步平均发放率 |
-| --- | ---: | ---: |
-| 预训练 | 0.1999 | 21.7% |
-| 对话微调 | 0.0027 | 18.7% |
-
-`spike_rate` 统计各层脉冲的均值，包含右侧填充位置。这里的 loss 是训练集交叉熵，不是验证集 PPL。不同设备和依赖版本可能产生不同结果。
-
-## Ⅲ 共享前缀缓存（#2）
-
-在同一进程中创建 `cache = PrefixCache(model.eval(), capacity=4)`（从 `model.prefix_cache` 导入），多次调用 `eval_llm.generate(model, prefix + suffix, 64, 0, cache=cache, prefix_len=len(prefix))`。两段都是 token ID 列表。每次命中只计算新后缀；空后缀回退到完整计算。仅在固定推理精度下使用，切换混合精度或手动改写参数数据后请调用 `cache.clear()`。默认生成不启用缓存。
-
-`python benchmark_prefix.py`：i9-13900H 单线程，默认随机模型，种子 42，后缀 8 token，预热后取 11 次生成首个 token 的中位数（毫秒，含查找与首次写入时的复制）。
-
-| 前缀 | 无缓存 | 首次写入 | 命中 | 输入 token（完整 / 写入 / 命中） | 键元组字节 |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 32 | 4.575 | 5.386 | 1.418 | 40 / 40 / 8 | 296 |
-| 128 | 14.335 | 14.835 | 1.360 | 136 / 136 / 8 | 1064 |
-| 512 | 54.325 | 56.269 | 1.744 | 520 / 520 / 8 | 4136 |
-
-首次写入比直接推理慢，适合重复使用同一前缀。每条快照张量占 8192 字节（4 层 × 2 个状态 × 256 × 4 字节），键按 `sys.getsizeof(tuple)` 统计，不含整数对象和字典开销。键的空间和匹配成本随前缀增长。
-
-## Ⅳ 能否按键更新记忆？（#1）
-
-`python benchmark_memory.py --steps 5000`（CPU 单线程）。随机初始化两层、宽度 64 的 Soma，模型与训练种子 42，测试种子 43，每组复用 128 对记录，训练时排除测试输入。每步 32 组三元组，训练输入长 5～23 token，仅监督末尾查询键之后的答案，评估取全词表 argmax。
-
-每条记录为两个 token（键、值）。保留组 `A 3 C 5 A` 应答 3，更新组 `A 3 A 5 A` 应答 5；基线只留下第一条写入，其余记录替换为等长的零填充。短组无干扰；距离组在两条候选写入之间插入一条无关记录，改变第二次写入到查询的填充长度；干扰组固定中间 8 个记录槽，依次用无关记录替换空槽，末尾不填充。
-
-| 组别 | 基线 % | 保留 % | 更新 % | 两题都对 % | 保留误选新值 % | 更新误选旧值 % |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 短 | 100 | 49.2 | 46.9 | 5.5 | 50.8 | 53.1 |
-| 距离 0 | 100 | 42.2 | 57.8 | 3.1 | 57.0 | 42.2 |
-| 距离 16 | 100 | 48.4 | 43.0 | 3.1 | 41.4 | 49.2 |
-| 距离 64 | 93.8 | 26.6 | 43.8 | 2.3 | 43.8 | 27.3 |
-| 距离 128 | 85.9 | 20.3 | 41.4 | 0.8 | 39.8 | 22.7 |
-| 干扰 0 | 100 | 63.3 | 37.5 | 4.7 | 36.7 | 62.5 |
-| 干扰 1 | 100 | 28.9 | 65.6 | 1.6 | 68.0 | 30.5 |
-| 干扰 4 | 100 | 29.7 | 66.4 | 1.6 | 68.0 | 30.5 |
-| 干扰 8 | 100 | 34.4 | 60.9 | 2.3 | 63.3 | 36.7 |
-
-短组能复述单个值，但 1000 步和 5000 步的成对准确率分别只有 3.1% 和 5.5%。本次训练没有可靠学会按键选择新旧值，因此不能把长距离的错答单独归因于遗忘。距离 64 和 128 也超出了训练长度。
-
-## Ⅴ 关联记忆能改善按键更新吗？
-
-`model/associative.py` 在原模型旁增加实验分支。每读到一个 token，用前一个 token 的可学习地址查出已有预测，再按当前 token 的写入门值，把预测向当前词向量修正。最后用查询 token 的地址读取矩阵，将读出的向量投影到词表，与原模型末位分数相加。分支处理所有相邻位置，不接收键值位置标注。仅用于整段输入的末位预测，不改变默认生成和前缀缓存。
-
-```bash
-python benchmark_memory.py --steps 1000
-python benchmark_memory.py --associative --steps 0
-python benchmark_memory.py --associative --steps 1000
-```
-
-沿用上一节的种子和测试集。两个训练组使用相同的 1000 批样本。下表为成对准确率（%），最后一列只关掉联合训练后的关联分支，不重新训练。
-
-| 组别 | 原版 1000 步 | 加分支 0 步 | 加分支 1000 步 | 训练后关分支 |
-| --- | ---: | ---: | ---: | ---: |
-| 短 | 3.1 | 68.0 | 100 | 9.4 |
-| 距离 0 | 1.6 | 69.5 | 100 | 2.3 |
-| 距离 16 | 0.0 | 56.2 | 100 | 6.2 |
-| 距离 64 | 0.8 | 52.3 | 100 | 0.8 |
-| 距离 128 | 0.0 | 46.1 | 100 | 0.0 |
-| 干扰 0 | 3.9 | 48.4 | 100 | 3.1 |
-| 干扰 1 | 1.6 | 55.5 | 100 | 1.6 |
-| 干扰 4 | 0.0 | 51.6 | 100 | 3.9 |
-| 干扰 8 | 0.0 | 48.4 | 100 | 0.0 |
-
-参数从 27,520 增至 28,897（约 +5%），每个样本另需一张 32 × 64 的 FP32 记忆矩阵（8 KiB，不含训练中间量）。未训练时短组已达 68%，说明相邻写入、同地址读取和共享词向量很适合这里的单 token 键值对。关掉分支后结果大幅下降，不能据此认为脉冲主干单独学会了按键更新。这是单种子合成实验，尚未验证键和值不相邻或自然语言中的表现。
-
-## Ⅵ 非相邻键值与脉冲写入（#3）
-
-```bash
-python benchmark_binding.py
-python benchmark_binding.py --modes sparse --seed 44
-python benchmark_binding.py --modes sparse --seed 45
-```
-
-CPU 单线程，默认种子 42，训练 1000 步，每步 32 对。两条记录的键和值之间各插入 g 个随机干扰 token，训练 g ∈ {0,1,2,4}，测试种子 43，每组 128 对，训练排除测试输入。每步用第一层 LIF 事件驱动写入门，先用待写地址更新矩阵，再选择下一地址。相邻组总是切换到当前地址；其余组用可学习的连续门保持或切换。稀疏组在二值门的交叉熵训练目标上加 `0.05 × 平均开门率`，不监督写入位置。
-
-| g | 相邻成对 % | 保持+连续成对 % | 保持+二值成对 % | 保持+稀疏成对 % | 二值 / 稀疏开门率 % |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 100 | 100 | 100 | 100 | 50 / 50 |
-| 2 | 71.9 | 100 | 100 | 100 | 75 / 25 |
-| 4 | 60.2 | 100 | 100 | 100 | 83.3 / 16.7 |
-| 8 | 39.1 | 100 | 100 | 100 | 90 / 10 |
-| 16 | 21.9 | 100 | 100 | 100 | 94.4 / 5.6 |
-
-上表为种子 42。g=16 时相邻组保留 / 更新为 35.9% / 72.7%，保持地址的三组均为 100% / 100%。连续门也能答对，准确率提升不能归功于二值化。三个训练种子的稀疏组均全部答对，阻断矩阵写入后成对准确率均为 0%。g=16 时，恰好只在两个值处写入的序列比例依次为 100%、82.8%、100%，答对不等于写入位置完全准确。
-
-限制：键、值和干扰词表互不重叠，查询总指向首键。开门率按除首 token 外的所有位置统计；实现仍逐步执行稠密矩阵运算，不能据此推断硬件加速。仅实验脚本启用该分支。
-
-## Ⅶ 共享词表、多实体与文本预测（#4）
-
-```bash
-python benchmark_entities.py
-mkdir -p out
-curl -fsSL https://www.gutenberg.org/cache/epub/11/pg11.txt -o out/alice.txt
-python benchmark_text.py
-```
-
-本地 CPU 单线程，训练种子 42。`model/event_memory.py` 用前一 token 的表示和当前第一层脉冲控制地址保持与写入，不向模型提供门标签。默认生成路径不变。
-
-**多实体**：键、干扰、值均取自 0～31，记录格式为 `[32, 键, 干扰, 33, 值]`，查询为 `[34, 键]`。最后一条记录更新其他键或查询键。训练 1000 步，每步 32 对，2～4 个实体。测试种子 43，2、4、8 个实体各 128 对，均排除在训练输入之外。三组保留、更新、成对准确率均为 100%；只取最近值的成对准确率均为 0%。记录格式固定、每次只有一次覆盖，不能外推到自由文本。
-
-**跳写**：8 实体组，预热 2 次后取 11 次中位数。CPU 仅对开门样本执行矩阵更新，输出与稠密路径通过 `assert_close`。关闭比例 80.85%，batch 1 的稠密 / 跳写吞吐为 23,901 / 23,069 token/s，batch 32 为 332,693 / 336,895 token/s。筛选和索引也有成本，未观察到稳定加速。
-
-**文本**：Project Gutenberg #11《爱丽丝梦游仙境》原文件 SHA-256 `01b38ea4c710a84bc18d0bd41271a5a1a92b94e97b2812f4dece97d4a694725e`。单本书按章节隔离，前十章训练、后两章验证，分别预测 127,136 和 23,040 个 UTF-8 字节。两层宽 64，窗口 32，窗口间重置状态，使用相同批次顺序。
-
-| 验证集字节级 PPL（越低越好） | 第 1 轮 | 第 2 轮 | 第 3 轮 |
-| --- | ---: | ---: | ---: |
-| 原版 | 10.192 | 8.432 | 7.563 |
-| 加记忆 | 10.022 | 8.308 | 7.544 |
-
-末轮相对差约 0.24%。单书、单种子、参数量不同，不能据此确认普遍收益，也不能与分词器级 PPL 直接比较。
-
-## Ⅷ 连续覆盖与多尺度记忆（[#5](https://github.com/Ravomi/soma/issues/5) · [#6](https://github.com/Ravomi/soma/issues/6)）
-
-```bash
-python benchmark_overwrite.py --steps 500
-python benchmark_overwrite.py --steps 50
-```
-
-固定 4 个实体、13 条记录和 54 个 token。每个实体先写一次，随后 8 条记录中改写查询键 0、1、2、4 或 8 次，最后再写一个无关实体。每条记录的值互不相同。训练只见过前四种次数，测试每组 128 条。CPU 单线程，训练种子 42、测试种子 43，每步 32 条。
-
-两种模型均有 28,514 个参数。单矩阵为 32 × 64；双矩阵各 16 × 64，慢矩阵按快矩阵的 1/4 步长写入，读取时相加。每个样本的 FP32 记忆矩阵合计均为 8 KiB，不含临时张量。关闭慢通道只在推理时移除其读出。
-
-| 500 步后最新版准确率 | 0 次 | 1 次 | 2 次 | 4 次 | 8 次 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 单矩阵 | 100% | 100% | 100% | 100% | 100% |
-| 快慢双矩阵 | 100% | 100% | 100% | 100% | 100% |
-| 双矩阵关闭慢读出 | 100% | 100% | 100% | 100% | 100% |
-| 总取最后一条记录 | 0% | 0% | 0% | 0% | 0% |
-
-500 步后未观察到旧值误读。50 步时关闭慢读出，单次覆盖组有 1/128 条预测为无关值（历史 `17 → 28`，预测 `7`）。有覆盖时最后一次改写的位置固定；这个任务仍可利用位置规律，不能证明慢通道有稳定收益。
-
-## Ⅸ 跨作品预测与 GPU 融合实验
-
-环境：RTX 4090，Python 3.10.12、PyTorch 2.7.1+cu126、Triton 3.3.1，FP32。先按第 Ⅶ 节下载 `out/alice.txt`。编译 Triton 还需 GCC 和匹配的 Python 开发头文件。
-
-```bash
-curl -fsSL https://www.gutenberg.org/cache/epub/1342/pg1342.txt -o out/pride.txt
-python benchmark_books.py --device cuda
-python benchmark_fusion.py
-```
-
-**[#7 跨作品验证](https://github.com/Ravomi/soma/issues/7)**：用《爱丽丝梦游仙境》全书训练（每轮 150,176 个目标字节），《傲慢与偏见》第一章标题标记后取 32,768 个目标字节验证（原文件 SHA-256 `3f6bb9d6f78e0293b56acd4714dd68cb7d6d1d293402031ce9d5a216bcaf9d75`）。窗口 32、batch 128、3 轮。各模型按相同种子打乱训练窗口。PPL 越低越好；吞吐为三次训练范围，显存为训练期 PyTorch 峰值分配。
-
-| 模型 | 参数 | 种子 42 / 44 / 45 的字节 PPL | 均值 ± 总体标准差 | 字节/秒 | MiB |
-| --- | ---: | --- | --- | ---: | ---: |
-| 宽 64 | 41,280 | 12.079 / 11.927 / 11.923 | 11.976 ± 0.073 | 75,412–78,562 | 51.3 |
-| 宽 72 | 49,896 | 11.776 / 11.567 / 11.376 | 11.573 ± 0.163 | 77,570–86,692 | 54.7 |
-| 宽 64 + 记忆 | 49,730 | 11.848 / 11.681 / 12.009 | 11.846 ± 0.134 | 48,022–51,437 | 94.8 |
-
-记忆版平均优于原宽度，但三个种子都不及近似等参的加宽版。仅一对作品，尚无证据支持默认开启记忆。
-
-**[#8 矩阵更新微基准](https://github.com/Ravomi/soma/issues/8)**：固定随机地址、值和门，比较最终矩阵，8 组均通过 `atol=rtol=1e-5`。每组预热 4 次，取 11 次同步计时中位数。长度 16、64 首次启动（含 JIT 或缓存查找）分别为 1687、212 ms，不计入下表。
-
-| batch × 长度 | 开门率 | 稠密 / 索引跳写 / Triton（μs） | 融合更新 token/s |
-| --- | ---: | ---: | ---: |
-| 1 × 16 | 12.5% | 1055.8 / 1008.2 / 48.4 | 330,484 |
-| 1 × 16 | 100% | 2433.5 / 33014.6 / 2143.9 | 7,463 |
-| 32 × 16 | 12.5% | 1355.3 / 2817.4 / 47.6 | 10,760,379 |
-| 32 × 16 | 100% | 1361.8 / 2752.3 / 48.6 | 10,538,888 |
-| 1 × 64 | 12.5% | 4261.0 / 3717.2 / 47.8 | 1,338,713 |
-| 1 × 64 | 100% | 4246.9 / 9341.9 / 55.1 | 1,160,684 |
-| 32 × 64 | 12.5% | 4323.3 / 10241.8 / 49.6 | 41,262,117 |
-| 32 × 64 | 100% | 4335.1 / 10381.8 / 57.4 | 35,706,690 |
-
-共享 GPU 上小批量计时波动明显。只测给定地址、值与门后的矩阵更新，不含脉冲主干、地址选择、读出和生成；不可当作端到端速度。融合实现仅在基准脚本使用。
-
-## Ⅹ 二值通信是否更适合持续预测？
-
-```bash
-python benchmark_stream.py           # 跨窗口保留状态，截断梯度
-python benchmark_stream.py --reset   # 训练和测试均在窗口边界清空状态
-```
-
-环境维护两个可反复改写的比特。初始化后，每个事件有 20% 概率写入、20% 概率查询、60% 概率产生噪声。查询后给出答案。模型只看 token 流，预测每一个后续 token，不单独加权答案，也不提供记忆标签。测试用真实前缀，按查询距同一比特上次写入或答案的 token 距离分组，防止刚看过的答案被算作远程回忆。
-
-三组都使用二值发放做减法重置，只改变送入复发和读出层的信号。连续信号为 `0.5 + d / (1 + 2|d|)`，其中 `d` 为阈值前的膜电位减阈值；四级信号将它就近量化到 0、1/3、2/3、1。三组通信函数的局部反向导数相同，前向轨迹可以不同。连续残差不变，默认 Soma 仍为二值通信。
-
-CPU 单线程，2 层宽 48，种子 42、44、45。同种子共享初始权重和 32 条训练流，每条预测 8192 步；窗口 32，AdamW 学习率 0.003，共 256 次更新。独立测试种子 1001，128 条流，每条预测 256 步。下表为三种子均值，交叉熵覆盖所有目标，准确率为全词表首选答案命中率。
-
-| 状态 | 通信 | 交叉熵 ↓（nat/token） | 1–4（3112 题） | 5–12（1935 题） | ≥13（468 题） |
-|---|---|---:|---:|---:|---:|
-| 保留 | 二值 | 1.573 | 86.5% | 67.9% | 57.2% |
-| 保留 | 四级 | 1.555 | 91.6% | 76.4% | 62.3% |
-| 保留 | 连续 | 1.546 | 94.0% | 80.5% | 61.5% |
-| 清空 | 二值 | 1.567 | 89.8% | 70.1% | 57.1% |
-| 清空 | 四级 | 1.562 | 88.3% | 71.0% | 59.8% |
-| 清空 | 连续 | 1.562 | 91.3% | 70.7% | 57.2% |
-
-本轮没有观察到二值通信的预测优势。保留状态时，连续组总体损失最低，四级组远处答案均值最高，但远处题量小，不能认定四级优于连续。≥13 不等于跨窗口；清空组同时改变训练和测试条件，不能单独归因于推理时丢失状态。三组仍用稠密浮点张量，不是等通信比特预算，也没有测量能耗。任务只有两个比特，不能直接外推到自然语言。
-
-## Ⅺ 固定训练预算，单独改变反向传播长度
-
-```bash
-python benchmark_credit.py
-```
-
-只用默认二值主干，种子 42、44、45。每次训练 16 条流 × 16,384 个目标，每条流每 64 步更新一次参数，共 256 次更新。梯度每 8、32 或 64 步截断，分段损失按长度加权累积，更新前统一裁剪。训练始终继承状态；测试时用同一权重分别保留状态或每 32 步清空。与第 Ⅹ 节的流数量和长度不同，不直接比较两节分数。
-
-自然测试流中，距上次写入或回答至少 13 步的查询有 7,677 道，其中跨 32 步边界的有 3,873 道，同窗口有 3,804 道。真正超过 32 步的只有 130 道。另做固定距离测试：每个距离 512 对，在窗口最后一步写入，两个输入只翻转该比特，查询前只允许噪声和另一比特的写入。下表是保留状态时三种子的平均成对准确率，两题均正确才计分。
-
-| 梯度截断间隔 | 距离 4 | 距离 16 | 距离 32 | 距离 64 |
-| ---: | ---: | ---: | ---: | ---: |
-| 8 | 54.7% | 10.7% | 3.6% | 3.1% |
-| 32 | 57.0% | 9.9% | 3.4% | 2.3% |
-| 64 | 77.2% | 20.2% | 5.3% | 3.1% |
-
-清空状态后，两题在边界后的输入完全相同，成对得分均为 0%。从 32 延长至 64，距离 16 的成对得分在三个种子上均改善，但距离 64 的**单题**准确率仍约 50%。固定距离测试人为排除了中途查询，并非自然流的无偏抽样。暂用 64 步截断作为后续诊断基线；先检查写入后信息是否仍能从冻结状态中读出，不把输出失败直接解释为信息已经消失。
-
-## Ⅻ 冻结主干后，目标比特还能从哪里读出？（[#25](https://github.com/Ravomi/soma/issues/25)）
-
-```bash
-python benchmark_probe.py --device cuda > out/transfer25.jsonl
-```
-
-RTX 4090，PyTorch 2.7.1，沿用第 Ⅺ 节的二值主干训练条件，截断 64 步。各种子训练后冻结主干，不输入最终答案。每个距离按完整配对分成训练 1024 对、校准 256 对、测试 512 对。按键、层、状态类型、时点分别拟合线性读出，用校准误差选岭回归系数。下表为种子 42、44、45 的平均单题准确率（%），除主干外均取查询前状态。最后一列固定距离 4 的第一层膜电位读出器和中心值。
-
-| 距离 | 主干回答 | 一层膜电位 | 一层脉冲 | 二层膜电位 | 二层脉冲 | 从距离 4 迁移 |
-|---:|---:|---:|---:|---:|---:|---:|
-| 4 | 89.8 | 99.4 | 85.4 | 95.7 | 66.9 | 99.4 |
-| 16 | 60.9 | 92.2 | 53.8 | 84.5 | 49.8 | 48.4 |
-| 32 | 51.2 | 82.7 | 50.6 | 77.0 | 49.0 | 48.8 |
-| 64 | 50.0 | 70.5 | 51.2 | 67.1 | 48.9 | 50.1 |
-
-距离 64 时，第一层膜电位在写入后、查询前、查询后分别可读出 100%、70.5%、70.1%。查询前三个种子分别为 73.2%、66.5%、71.9%；训练和校准标签打乱 10 次后均值 49.9%。主干成对准确率 2.8%。清空状态后单题约 50%。
-
-只交换配对中查询前第一层膜电位，正确与相反答案的 logit 差平均变化在距离 4 为 −3.35，在距离 64 仅 −0.009。距离 64 时，探针正确但主干答错的样本分别有 369、343、374 条；从另一前缀换入同键同值或异值状态，偏好变化分别约 +0.483 和 +0.480，未见稳定方向差异。部分状态交换可能产生训练时未见的组合。按距离可解码不等于原主干在使用该信息，也不能据此认定脉冲是唯一瓶颈。
-
-## XIII 跨距离校准（#26、#27）
-
-[实验条件、逐种子对照与复现命令](docs/calibration26.md)。本轮 CPU 重跑，距离 64 时固定读出 50.10%，仅调阈值 50.81%，按距离重拟合 71.03%。改变的是离线探针，不是主干。
+<a id="findings"></a>
+
+# 📌 已有结论与负结果
+
+完整实验条件、逐种子数据与局限均保留在 [docs/experiment_log.md](docs/experiment_log.md) 及对应专题文档中：
+
+- **二值通信未见预测优势**：固定减法重置与保留状态时（种子 `42/44/45`），连续信号交叉熵最低（`1.546` vs 四级 `1.555` vs 二值 `1.573` nat/token），近距（`1–4`）准确率 `94.0%` / `91.6%` / `86.5%`（[§Ⅹ](docs/experiment_log.md)）。
+- **关联记忆分支不及等参加宽**：跨作品字节级 PPL（《爱丽丝》训练、《傲慢与偏见》验证，3 种子），宽 `64` + 记忆（`49,730` 参数）为 `11.846 ± 0.134`，劣于近似等参的宽 `72` 基线（`49,896` 参数，`11.573 ± 0.163`）（[§Ⅸ](docs/experiment_log.md)）。
+- **BPTT 长度影响近中距但不解决距离 64**：截断从 `32` 延至 `64` 时，距离 `16` 成对准确率从 `9.9%` 升至 `20.2%`，但距离 `64` 成对仍仅 `3.1%`、单题约 `50%`（[§Ⅺ](docs/experiment_log.md)）。
+- **纯保持任务未见动态衰减收益**：在单键无干扰纯保持下，静态（`14,352` 参数）与动态衰减（`18,960` 参数）在全部 3 个种子、距离 `1/4/8/16/32/64` 上均达 `100.0%`，默认保留静态二值（省 25% Flash/MAC，见 [docs/soma_core_architecture.md](docs/soma_core_architecture.md)）。
+- **单键按键更新与外挂分支局限**：原版二值 Soma 在 5000 步训练下短距成对准确率仅 `5.5%`；加关联分支后达 `100%`，但关闭分支即跌回 `0.0%–9.4%`，未证明脉冲主干学会更新（[§Ⅳ–Ⅴ](docs/experiment_log.md)）。
+- **稀疏写入门未必带来端到端加速**：非相邻键值任务中连续门与二值稀疏门均可达 `100%`（`g=16` 开门率 `5.6%`）（[§Ⅵ](docs/experiment_log.md)）；CPU 跳写因索引开销未见稳定加速（[§Ⅶ](docs/experiment_log.md)）；GPU Triton 微基准仅覆盖矩阵更新步骤，不含主干与读出（[§Ⅸ](docs/experiment_log.md)）。
+- **固定末尾位置存在位置捷径**：连续覆盖任务 500 步后单矩阵与双矩阵均为 `100%`，关闭慢通道仍为 `100%`，不能据此认定多尺度记忆有稳定收益（[§Ⅷ](docs/experiment_log.md)）。
+- **单键覆盖失稳仅作独立诊断案例**：修复采样分布失配后（[#33](docs/gate33.md)），孤立 d=1 掉点消失但默认组 `4/6` 种子转为全距低分（`≤55%`），不并入流式主线论据。
 
 <a id="roadmap"></a>
 
-# 📌 研究路线
+# 📌 研究路线与副线
 
-优先区分模型容量、训练时的信用分配和通信方式。若连续对照持续占优，不以脉冲更高效为前提。
+任务与待办均通过 GitHub Issues 管理：
 
-- [x] 固定重置规则，对比二值、四级和连续通信（第 Ⅹ 节）。
-- [x] 固定训练 token 数和优化步数，分离梯度截断与推理状态清空，单列跨窗口查询（第 Ⅺ 节）。
-- [ ] 交换任务类型和距离，从相同衰减初始化复测分工，再检验动态衰减与有限读取预算。
-- [x] 循环 LIF、替代梯度、流式生成、预训练与对话微调。
-- [ ] 增加验证集 PPL 和断点续训，记录每层有效 token 的发放率。
-- [ ] 在相同语料和相近参数量下，对比 LIF、GRU 与 Transformer。
-- [x] 改变关键信息与问题之间的距离，测量模型记忆随距离如何变化。
-- [x] 跨作品、多种子 CUDA 对照与矩阵更新融合微基准（见第 Ⅸ 节）。
-- [ ] 在完整生成路径复测融合开销，扩大独立验证作品范围。
-- [ ] 比较自适应阈值、多时间尺度和脉冲注意力。
+- **NeurIPS 2027 主线**：[#38](https://github.com/Ravomi/soma/issues/38)（E1/E2）、[#39](https://github.com/Ravomi/soma/issues/39)（E3）、[#41](https://github.com/Ravomi/soma/issues/41)（E4）、[#40](https://github.com/Ravomi/soma/issues/40)（E5）、[#42](https://github.com/Ravomi/soma/issues/42)（E6）、[#43](https://github.com/Ravomi/soma/issues/43)（E7）。阶段决策与判死线见 [docs/paper_outline.md](docs/paper_outline.md)。
+- **嵌入式部署副线**：[#30](https://github.com/Ravomi/soma/issues/30)（ESP32-S3 N16R8 INT8 量化与真机延迟）、[#36](https://github.com/Ravomi/soma/issues/36)（`export_soma_c.py` 算子与内存精简），架构原型见 [docs/soma_core_architecture.md](docs/soma_core_architecture.md)。
+- **多智能体与在线适应副线**：[#34](https://github.com/Ravomi/soma/issues/34)（门控脉冲总线）、[#35](https://github.com/Ravomi/soma/issues/35)（端侧免 BPTT 在线协同适应）。
+- **基础工程与独立诊断**：[#37](https://github.com/Ravomi/soma/issues/37)（训练器有效 token 发放率掩码、验证集 PPL、断点续训）、[#33](https://github.com/Ravomi/soma/issues/33)（单键覆盖诊断复核）。
+
+<a id="data"></a>
+
+# 📌 数据与分词器
+
+- **分词器**：[model/tokenizer.json](model/tokenizer.json)（6400 词表，`0`=填充，`1`=开始，`2`=结束），由 [dataset/lm_dataset.py](dataset/lm_dataset.py) 直接加载；仅复用分词器，不加载外部模型权重。
+- **预训练与对话格式**：UTF-8 JSONL。预训练样本含 `{"text": "..."}`（见 [dataset/pretrain.jsonl](dataset/pretrain.jsonl)）；对话样本含 `{"conversations": [{"role": "user"|"assistant", "content": "..."}]}`（见 [dataset/sft.jsonl](dataset/sft.jsonl)）。标签在数据层左移一位，右侧填充与非助手内容不参与损失，超出 `--length` 的位置截断。
 
 # 致谢
 
