@@ -79,41 +79,76 @@ def _rms_norm_eps(norm: torch.nn.RMSNorm) -> float:
     return float(torch.finfo(torch.float32).eps)
 
 
-def estimate_budget(model: SomaCore) -> dict[str, Any]:
-    """Compute exact FP32 and projected INT8 Flash/RAM footprints for ESP32-S3 N16R8."""
+def _compute_static_decay(decay_logit: torch.Tensor, *, hard_sigmoid: bool) -> list[float]:
+    """Precompute exact static decay factors matching PyTorch forward()."""
+    with torch.no_grad():
+        logits = decay_logit.detach().cpu().to(torch.float32)
+        if hard_sigmoid:
+            decay = (0.2 * logits + 0.5).clamp(0.0, 1.0)
+        else:
+            decay = torch.sigmoid(logits)
+    return decay.contiguous().view(-1).tolist()
+
+
+def estimate_budget(model: SomaCore, *, sigmoid_lut: bool = False) -> dict[str, Any]:
+    """Compute exact exported FP32/INT8 Flash and SRAM footprints for ESP32-S3 N16R8."""
     cfg = model.config
+    w = cfg.width
+    num_layers = cfg.num_hidden_layers
+    n_mats = 4 if cfg.dynamic_decay else 3
     params = sum(p.numel() for p in model.parameters())
-    fp32_weight_bytes = params * 4
-    int8_weight_bytes = params * 1
+
+    # 1D FP32 arrays always exported:
+    # SOMA_LAYER_NORM_WEIGHT[L][W], SOMA_LAYER_NORM_EPS[L],
+    # SOMA_DECAY_LOGIT[L][W] (or SOMA_STATIC_DECAY[L][W]),
+    # SOMA_RESIDUAL_SCALE[L], SOMA_FINAL_NORM_WEIGHT[W].
+    vec_bytes = (num_layers * (2 * w + 2) + w) * 4
+    fp32_weight_bytes = num_layers * n_mats * (w * w * 4) + vec_bytes
+    # INT8 2D matrices keep per-output-row FP32 scale factors; 1D vectors remain FP32.
+    int8_weight_bytes = num_layers * n_mats * (w * w + w * 4) + vec_bytes
+    # Sigmoid LUT is only emitted for dynamic_decay=True (static decay is precomputed).
+    lut_bytes = SIGMOID_LUT_SIZE * 4 if (sigmoid_lut and cfg.dynamic_decay) else 0
+    fp32_flash_bytes = fp32_weight_bytes + lut_bytes
+    int8_flash_bytes = int8_weight_bytes + lut_bytes
+
+    # Compressed persistent state: float voltage[L][W] + uint8_t spikes[L][W],
+    # rounded up to 4-byte struct alignment to match C sizeof(SomaCoreState).
+    state_ram_bytes = ((num_layers * w * 5) + 3) // 4 * 4
     fp32_state_bytes = model.state_bytes(element_bytes=4)
     fp16_state_bytes = model.state_bytes(element_bytes=2)
-    # Stack scratch buffers in soma_core_step (float32):
-    # x_buf, normed, current, rec, next_spikes (+ decay_buf if dynamic_decay)
-    scratch_vectors = 6 if cfg.dynamic_decay else 5
-    scratch_ram_bytes = scratch_vectors * cfg.width * 4
+    # Stack scratch buffers in soma_core_step:
+    # float: x_buf, normed, current, rec (+ decay_buf if dynamic_decay)
+    # uint8_t: next_spikes
+    scratch_fp32_vectors = 5 if cfg.dynamic_decay else 4
+    scratch_ram_bytes = scratch_fp32_vectors * w * 4 + w
+    total_ram_bytes = state_ram_bytes + scratch_ram_bytes
 
     return {
-        'width': cfg.width,
-        'num_hidden_layers': cfg.num_hidden_layers,
+        'width': w,
+        'num_hidden_layers': num_layers,
         'dynamic_decay': cfg.dynamic_decay,
         'hard_sigmoid': cfg.hard_sigmoid,
         'voltage_clamp': cfg.voltage_clamp,
         'params': params,
         'fp32_weight_bytes': fp32_weight_bytes,
         'int8_weight_bytes': int8_weight_bytes,
+        'lut_bytes': lut_bytes,
+        'fp32_flash_bytes': fp32_flash_bytes,
+        'int8_flash_bytes': int8_flash_bytes,
+        'state_ram_bytes': state_ram_bytes,
         'fp32_state_bytes': fp32_state_bytes,
         'fp16_state_bytes': fp16_state_bytes,
         'scratch_ram_bytes': scratch_ram_bytes,
-        'total_fp32_ram_bytes': fp32_state_bytes + scratch_ram_bytes,
-        'fits_esp32_s3_fp32_flash': fp32_weight_bytes <= ESP32_S3_FLASH_BYTES,
-        'fits_esp32_s3_int8_flash': int8_weight_bytes <= ESP32_S3_FLASH_BYTES,
-        'fits_esp32_s3_sram': (fp32_state_bytes + scratch_ram_bytes) <= ESP32_S3_SRAM_BYTES,
+        'total_ram_bytes': total_ram_bytes,
+        'fits_esp32_s3_fp32_flash': fp32_flash_bytes <= ESP32_S3_FLASH_BYTES,
+        'fits_esp32_s3_int8_flash': int8_flash_bytes <= ESP32_S3_FLASH_BYTES,
+        'fits_esp32_s3_sram': total_ram_bytes <= ESP32_S3_SRAM_BYTES,
     }
 
 
 def format_budget_summary(budget: dict[str, Any]) -> str:
     """Return a concise human-readable budget summary."""
-    return '\n'.join([
+    lines = [
         'ESP32-S3 N16R8 Static Budget Estimate:',
         (
             f"  Model: width={budget['width']}, layers={budget['num_hidden_layers']}, "
@@ -122,33 +157,42 @@ def format_budget_summary(budget: dict[str, Any]) -> str:
         ),
         f"  Params: {budget['params']:,}",
         (
-            f"  Flash weights (FP32 exact): {budget['fp32_weight_bytes']:,} B "
+            f"  Flash static arrays (FP32): {budget['fp32_weight_bytes']:,} B "
             f"({budget['fp32_weight_bytes'] / 1024:.2f} KiB) "
             f"[fits 16 MiB: {budget['fits_esp32_s3_fp32_flash']}]"
         ),
         (
-            f"  Flash weights (INT8 target): {budget['int8_weight_bytes']:,} B "
+            f"  Flash static arrays (INT8 + FP32 scales/vectors): {budget['int8_weight_bytes']:,} B "
             f"({budget['int8_weight_bytes'] / 1024:.2f} KiB) "
             f"[fits 16 MiB: {budget['fits_esp32_s3_int8_flash']}]"
         ),
+    ]
+    if budget['lut_bytes'] > 0:
+        lines.append(
+            f"  Sigmoid LUT Flash: {budget['lut_bytes']:,} B "
+            f"({budget['lut_bytes'] / 1024:.2f} KiB)"
+        )
+    lines.extend([
         (
-            f"  State RAM (FP32 persistent): {budget['fp32_state_bytes']:,} B "
-            f"({budget['fp32_state_bytes'] / 1024:.2f} KiB)"
+            f"  State RAM (FP32 voltage + uint8 spikes): {budget['state_ram_bytes']:,} B "
+            f"({budget['state_ram_bytes'] / 1024:.2f} KiB) "
+            f"[vs uncompressed FP32: {budget['fp32_state_bytes']:,} B]"
         ),
         (
-            f"  State RAM (FP16 target): {budget['fp16_state_bytes']:,} B "
+            f"  State RAM (FP16 target baseline): {budget['fp16_state_bytes']:,} B "
             f"({budget['fp16_state_bytes'] / 1024:.2f} KiB)"
         ),
         (
-            f"  Step scratch RAM (FP32 stack): {budget['scratch_ram_bytes']:,} B "
+            f"  Step scratch RAM (stack): {budget['scratch_ram_bytes']:,} B "
             f"({budget['scratch_ram_bytes'] / 1024:.2f} KiB)"
         ),
         (
-            f"  Total FP32 RAM: {budget['total_fp32_ram_bytes']:,} B "
-            f"({budget['total_fp32_ram_bytes'] / 1024:.2f} KiB) "
+            f"  Total SRAM (state + scratch): {budget['total_ram_bytes']:,} B "
+            f"({budget['total_ram_bytes'] / 1024:.2f} KiB) "
             f"[fits 512 KiB SRAM: {budget['fits_esp32_s3_sram']}]"
         ),
     ])
+    return '\n'.join(lines)
 
 
 def export_soma_core_to_c(
@@ -163,7 +207,10 @@ def export_soma_core_to_c(
 
     When ``quantize_int8=True``, 2D linear matrices are stored as per-row
     symmetric ``int8_t`` arrays with FP32 row scales; small 1D vectors remain
-    FP32. When ``sigmoid_lut=True``, emits a 256-entry FP32 sigmoid LUT over
+    FP32. When ``dynamic_decay=False``, exact static decay values are
+    precomputed into ``SOMA_STATIC_DECAY`` at export time (omitting
+    ``SOMA_DECAY_LOGIT`` and any sigmoid LUT). When ``sigmoid_lut=True`` and
+    ``dynamic_decay=True``, emits a 256-entry FP32 sigmoid LUT over
     ``[-8.0, 8.0]`` with linear interpolation to avoid ``expf()`` calls.
 
     Returns:
@@ -180,30 +227,30 @@ def export_soma_core_to_c(
     num_layers = cfg.num_hidden_layers
     dynamic_decay = 1 if cfg.dynamic_decay else 0
     hard_sigmoid = 1 if cfg.hard_sigmoid else 0
-    use_sigmoid_lut = 1 if sigmoid_lut else 0
+    use_sigmoid_lut = 1 if (sigmoid_lut and cfg.dynamic_decay) else 0
     voltage_clamp_val = 0.0 if cfg.voltage_clamp is None else float(cfg.voltage_clamp)
     has_clamp = 1 if cfg.voltage_clamp is not None else 0
     use_int8 = 1 if quantize_int8 else 0
 
-    budget = estimate_budget(model)
+    budget = estimate_budget(model, sigmoid_lut=bool(use_sigmoid_lut))
     summary_lines = [f' * {line}' for line in format_budget_summary(budget).splitlines()]
     if quantize_int8:
-        n_mats = 4 if cfg.dynamic_decay else 3
-        mat_bytes = num_layers * n_mats * (w * w + w * 4)
-        vec_bytes = (num_layers * (2 * w + 1) + w) * 4
         summary_lines.append(
-            f' * Exported matrix format: per-row symmetric INT8 '
-            f'({mat_bytes + vec_bytes:,} B total approx incl. FP32 scales & norms)'
+            f" * Exported matrix format: per-row symmetric INT8 "
+            f"({budget['int8_weight_bytes']:,} B exact incl. FP32 scales & 1D vectors)"
         )
-    if sigmoid_lut:
+    if use_sigmoid_lut:
         summary_lines.append(
             f' * Sigmoid activation: {SIGMOID_LUT_SIZE}-entry FP32 LUT '
             f'[{SIGMOID_LUT_MIN:.1f}, {SIGMOID_LUT_MAX:.1f}] ({SIGMOID_LUT_SIZE * 4:,} B Flash, no exp calls)'
         )
+    elif not cfg.dynamic_decay:
+        summary_lines.append(
+            ' * Static decay: precomputed exact SOMA_STATIC_DECAY (zero expf calls, zero LUT)'
+        )
 
     layer_norm_w = [_tensor_to_list(layer.norm.weight) for layer in model.layers]
     layer_norm_eps = [_rms_norm_eps(layer.norm) for layer in model.layers]
-    decay_logit = [_tensor_to_list(layer.decay_logit) for layer in model.layers]
     residual_scales = [float(layer.residual_scale) for layer in model.layers]
     final_norm_w = _tensor_to_list(model.norm.weight)
     final_norm_eps = _rms_norm_eps(model.norm)
@@ -247,7 +294,7 @@ def export_soma_core_to_c(
         '',
         'typedef struct {',
         '    float voltage[SOMA_LAYERS][SOMA_WIDTH];',
-        '    float spikes[SOMA_LAYERS][SOMA_WIDTH];',
+        '    uint8_t spikes[SOMA_LAYERS][SOMA_WIDTH];',
         '} SomaCoreState;',
         '',
         _emit_2d_array('SOMA_LAYER_NORM_WEIGHT', layer_norm_w),
@@ -276,9 +323,9 @@ def export_soma_core_to_c(
             _emit_2d_array('SOMA_READOUT_WEIGHT', readout_w),
         ])
 
-    sections.append(_emit_2d_array('SOMA_DECAY_LOGIT', decay_logit))
-
     if cfg.dynamic_decay:
+        decay_logit = [_tensor_to_list(layer.decay_logit) for layer in model.layers]
+        sections.append(_emit_2d_array('SOMA_DECAY_LOGIT', decay_logit))
         if quantize_int8:
             dp_q, dp_s = zip(*(_quantize_rows_int8(layer.decay_proj.weight) for layer in model.layers))
             sections.extend([
@@ -288,13 +335,19 @@ def export_soma_core_to_c(
         else:
             decay_proj_w = [_tensor_to_list(layer.decay_proj.weight) for layer in model.layers]
             sections.append(_emit_2d_array('SOMA_DECAY_PROJ_WEIGHT', decay_proj_w))
+    else:
+        static_decay = [
+            _compute_static_decay(layer.decay_logit, hard_sigmoid=cfg.hard_sigmoid)
+            for layer in model.layers
+        ]
+        sections.append(_emit_2d_array('SOMA_STATIC_DECAY', static_decay))
 
     sections.extend([
         f'static const float SOMA_RESIDUAL_SCALE[SOMA_LAYERS] = {{\n{_format_float_array(residual_scales)}\n}};\n',
         f'static const float SOMA_FINAL_NORM_WEIGHT[SOMA_WIDTH] = {{\n{_format_float_array(final_norm_w)}\n}};\n',
     ])
 
-    if sigmoid_lut:
+    if use_sigmoid_lut:
         lut_values = _build_sigmoid_lut()
         lut_scale = (SIGMOID_LUT_SIZE - 1) / (SIGMOID_LUT_MAX - SIGMOID_LUT_MIN)
         sections.extend([
@@ -313,7 +366,7 @@ def export_soma_core_to_c(
             '    return SOMA_SIGMOID_LUT_TABLE[idx] + frac * (SOMA_SIGMOID_LUT_TABLE[idx + 1] - SOMA_SIGMOID_LUT_TABLE[idx]);',
             '}',
         ])
-    elif cfg.hard_sigmoid:
+    elif cfg.dynamic_decay and cfg.hard_sigmoid:
         sections.extend([
             'static inline float soma_activate_gate(float z) {',
             '    float v = 0.2f * z + 0.5f;',
@@ -322,7 +375,7 @@ def export_soma_core_to_c(
             '    return v;',
             '}',
         ])
-    else:
+    elif cfg.dynamic_decay:
         sections.extend([
             'static inline float soma_activate_gate(float z) {',
             '    return 1.0f / (1.0f + expf(-z));',
@@ -371,6 +424,21 @@ def export_soma_core_to_c(
         '        out[i] = acc * scale[i];',
         '    }',
         '}',
+        'static inline void soma_matvec_int8_sparse(',
+        '    const int8_t* weight_q,',
+        '    const float* scale,',
+        '    const uint8_t* spikes,',
+        '    float* out',
+        ') {',
+        '    for (int i = 0; i < SOMA_WIDTH; ++i) {',
+        '        int32_t acc = 0;',
+        '        const int8_t* row = weight_q + (size_t)i * (size_t)SOMA_WIDTH;',
+        '        for (int j = 0; j < SOMA_WIDTH; ++j) {',
+        '            if (spikes[j] != 0u) acc += (int32_t)row[j];',
+        '        }',
+        '        out[i] = (float)acc * scale[i];',
+        '    }',
+        '}',
         '#else',
         'static inline void soma_matvec(',
         '    const float* weight,',
@@ -386,13 +454,28 @@ def export_soma_core_to_c(
         '        out[i] = acc;',
         '    }',
         '}',
+        '',
+        'static inline void soma_matvec_sparse(',
+        '    const float* weight,',
+        '    const uint8_t* spikes,',
+        '    float* out',
+        ') {',
+        '    for (int i = 0; i < SOMA_WIDTH; ++i) {',
+        '        float acc = 0.0f;',
+        '        const float* row = weight + (size_t)i * (size_t)SOMA_WIDTH;',
+        '        for (int j = 0; j < SOMA_WIDTH; ++j) {',
+        '            if (spikes[j] != 0u) acc += row[j];',
+        '        }',
+        '        out[i] = acc;',
+        '    }',
+        '}',
         '#endif',
         '',
         'static inline void soma_core_reset(SomaCoreState* s) {',
         '    for (int l = 0; l < SOMA_LAYERS; ++l) {',
         '        for (int i = 0; i < SOMA_WIDTH; ++i) {',
         '            s->voltage[l][i] = 0.0f;',
-        '            s->spikes[l][i] = 0.0f;',
+        '            s->spikes[l][i] = 0u;',
         '        }',
         '    }',
         '}',
@@ -406,10 +489,11 @@ def export_soma_core_to_c(
         '    float normed[SOMA_WIDTH];',
         '    float current[SOMA_WIDTH];',
         '    float rec[SOMA_WIDTH];',
-        '    float next_spikes[SOMA_WIDTH];',
-        '#if SOMA_DYNAMIC_DECAY',
-        '    float decay_buf[SOMA_WIDTH];',
-        '#endif',
+        '    uint8_t next_spikes[SOMA_WIDTH];',
+    ])
+    if cfg.dynamic_decay:
+        sections.append('    float decay_buf[SOMA_WIDTH];')
+    sections.extend([
         '',
         '    for (int i = 0; i < SOMA_WIDTH; ++i) {',
         '        x_buf[i] = x_in[i];',
@@ -428,47 +512,34 @@ def export_soma_core_to_c(
         '        soma_matvec(SOMA_CURRENT_WEIGHT[l], normed, current);',
         '#endif',
         '',
-        '#if SOMA_DYNAMIC_DECAY',
-        '#if SOMA_INT8_WEIGHTS',
-        '        soma_matvec_int8(SOMA_DECAY_PROJ_WEIGHT_Q[l], SOMA_DECAY_PROJ_SCALE[l], normed, decay_buf);',
-        '#else',
-        '        soma_matvec(SOMA_DECAY_PROJ_WEIGHT[l], normed, decay_buf);',
-        '#endif',
-        '        for (int i = 0; i < SOMA_WIDTH; ++i) {',
-        '            decay_buf[i] = soma_activate_gate(decay_buf[i] + SOMA_DECAY_LOGIT[l][i]);',
-        '        }',
-        '#endif',
-        '',
+    ])
+    if cfg.dynamic_decay:
+        sections.extend([
+            '#if SOMA_INT8_WEIGHTS',
+            '        soma_matvec_int8(SOMA_DECAY_PROJ_WEIGHT_Q[l], SOMA_DECAY_PROJ_SCALE[l], normed, decay_buf);',
+            '#else',
+            '        soma_matvec(SOMA_DECAY_PROJ_WEIGHT[l], normed, decay_buf);',
+            '#endif',
+            '        for (int i = 0; i < SOMA_WIDTH; ++i) {',
+            '            decay_buf[i] = soma_activate_gate(decay_buf[i] + SOMA_DECAY_LOGIT[l][i]);',
+            '        }',
+            '',
+        ])
+    sections.extend([
         '        /* Sparse binary spike skip for recurrent(spikes) */',
-        '        for (int i = 0; i < SOMA_WIDTH; ++i) {',
         '#if SOMA_INT8_WEIGHTS',
-        '            int32_t acc = 0;',
-        '            const int8_t* row = SOMA_RECURRENT_WEIGHT_Q[l] + (size_t)i * (size_t)SOMA_WIDTH;',
-        '            for (int j = 0; j < SOMA_WIDTH; ++j) {',
-        '                if (s->spikes[l][j] != 0.0f) acc += (int32_t)row[j];',
-        '            }',
-        '            rec[i] = (float)acc * SOMA_RECURRENT_SCALE[l][i];',
+        '        soma_matvec_int8_sparse(SOMA_RECURRENT_WEIGHT_Q[l], SOMA_RECURRENT_SCALE[l], s->spikes[l], rec);',
         '#else',
-        '            float acc = 0.0f;',
-        '            const float* row = SOMA_RECURRENT_WEIGHT[l] + (size_t)i * (size_t)SOMA_WIDTH;',
-        '            for (int j = 0; j < SOMA_WIDTH; ++j) {',
-        '                if (s->spikes[l][j] != 0.0f) acc += row[j] * s->spikes[l][j];',
-        '            }',
-        '            rec[i] = acc;',
+        '        soma_matvec_sparse(SOMA_RECURRENT_WEIGHT[l], s->spikes[l], rec);',
         '#endif',
-        '        }',
         '',
         '        for (int i = 0; i < SOMA_WIDTH; ++i) {',
-        '#if SOMA_DYNAMIC_DECAY',
-        '            const float decay = decay_buf[i];',
-        '#else',
-        '            const float decay = soma_activate_gate(SOMA_DECAY_LOGIT[l][i]);',
-        '#endif',
+        '            const float decay = decay_buf[i];' if cfg.dynamic_decay else '            const float decay = SOMA_STATIC_DECAY[l][i];',
         '            float v = decay * s->voltage[l][i] + current[i] + rec[i];',
         '            v = soma_clamp_voltage(v);',
         '            const float drive = v - 1.0f;',
-        '            const float fired = (drive >= 0.0f) ? 1.0f : 0.0f;',
-        '            v = soma_clamp_voltage(v - fired);',
+        '            const uint8_t fired = (drive >= 0.0f) ? 1u : 0u;',
+        '            v = soma_clamp_voltage(v - (float)fired);',
         '            s->voltage[l][i] = v;',
         '            next_spikes[i] = fired;',
         '        }',
@@ -477,10 +548,11 @@ def export_soma_core_to_c(
         '            s->spikes[l][i] = next_spikes[i];',
         '        }',
         '',
+        '        /* Sparse binary spike skip for readout(next_spikes) */',
         '#if SOMA_INT8_WEIGHTS',
-        '        soma_matvec_int8(SOMA_READOUT_WEIGHT_Q[l], SOMA_READOUT_SCALE[l], next_spikes, rec);',
+        '        soma_matvec_int8_sparse(SOMA_READOUT_WEIGHT_Q[l], SOMA_READOUT_SCALE[l], next_spikes, rec);',
         '#else',
-        '        soma_matvec(SOMA_READOUT_WEIGHT[l], next_spikes, rec);',
+        '        soma_matvec_sparse(SOMA_READOUT_WEIGHT[l], next_spikes, rec);',
         '#endif',
         '        const float rscale = SOMA_RESIDUAL_SCALE[l];',
         '        for (int i = 0; i < SOMA_WIDTH; ++i) {',

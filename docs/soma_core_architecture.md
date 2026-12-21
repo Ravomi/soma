@@ -55,14 +55,14 @@
 
 ## 静态二值 ESP32-S3 C99 导出产物
 
-使用 [export_soma_c.py](../export_soma_c.py)（`--static-decay --hard-sigmoid --voltage-clamp 4.0`）导出并经 `gcc -std=c99 -O2 -Wall -Wextra -Werror` 编译通过：
+使用 [export_soma_c.py](../export_soma_c.py)（`--static-decay --hard-sigmoid --voltage-clamp 4.0`）导出并经 `gcc -std=c99 -O2 -Wall -Wextra -Werror` 编译通过（预计算 `SOMA_STATIC_DECAY`、`recurrent`/`readout` 均启用二值脉冲稀疏跳过、`SomaCoreState.spikes` 压缩为 `uint8_t`）：
 
-- `out/esp32/soma_core_tiny_static.h`（`64 × 2`）：`24,896` 参数，FP32 权重 `97.25 KiB`，INT8 投影 `24.31 KiB`，FP32 总 RAM `2.25 KiB`。
-- `out/esp32/soma_core_small_static.h`（`128 × 2`）：`98,944` 参数，FP32 权重 `386.50 KiB`，INT8 投影 `96.62 KiB`，FP32 总 RAM `4.50 KiB`。
+- `out/esp32/soma_core_tiny_static.h`（`64 × 2`）：`24,896` 参数，FP32 静态数组 `99,600 B`（`97.27 KiB`），INT8（含每行 FP32 scale 与 1D 向量）`27,408 B`（`26.77 KiB`），持久化状态 `640 B`（原 `1,024 B`），总 SRAM（状态 + 栈缓冲）`1,728 B`（`1.69 KiB`）。
+- `out/esp32/soma_core_small_static.h`（`128 × 2`）：`98,944` 参数，FP32 静态数组 `395,792 B`（`386.52 KiB`），INT8（含每行 FP32 scale 与 1D 向量）`103,952 B`（`101.52 KiB`），持久化状态 `1,280 B`（原 `2,048 B`），总 SRAM（状态 + 栈缓冲）`3,456 B`（`3.38 KiB`）。
 
 ## 尚未实现（不在当前原型内）
 
-- INT8 / INT4 权重量化感知训练（QAT）与 C/MCU 导出器。
+- INT8 / INT4 权重量化感知训练（QAT）；当前 [export_soma_c.py](../export_soma_c.py) 仅支持导出期 PTQ 对称 per-row INT8。
 - 端到端在线三因子学习 / 误差脉冲反馈调制写入门。
 - 不同 Agent 使用不同 `width` 的异构总线。
 - GPU 上的并行时间扫描或 Triton 融合核（当前仍是 Python 逐时间步循环）。

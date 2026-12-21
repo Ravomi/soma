@@ -128,15 +128,37 @@ class TestExportSomaC(unittest.TestCase):
             self.assertIn('SOMA_HARD_SIGMOID', header_src)
             self.assertIn('SOMA_SIGMOID_LUT', header_src)
             self.assertIn('SOMA_VOLTAGE_CLAMP', header_src)
-            if sigmoid_lut:
+            self.assertIn('uint8_t spikes[SOMA_LAYERS][SOMA_WIDTH];', header_src)
+            if dynamic_decay:
+                self.assertIn('SOMA_DECAY_LOGIT', header_src)
+                self.assertNotIn('SOMA_STATIC_DECAY', header_src)
+                if sigmoid_lut:
+                    self.assertNotIn('expf(', header_src)
+                    self.assertIn('SOMA_SIGMOID_LUT_TABLE', header_src)
+            else:
+                self.assertIn('SOMA_STATIC_DECAY', header_src)
+                self.assertNotIn('SOMA_DECAY_LOGIT', header_src)
+                self.assertNotIn('SOMA_SIGMOID_LUT_TABLE', header_src)
                 self.assertNotIn('expf(', header_src)
-                self.assertIn('SOMA_SIGMOID_LUT_TABLE', header_src)
+                self.assertEqual(budget['lut_bytes'], 0)
             if quantize_int8:
                 self.assertIn('int8_t', header_src)
-                self.assertIn('if (s->spikes[l][j] != 0.0f) acc += (int32_t)row[j];', header_src)
+                self.assertIn('if (spikes[j] != 0u) acc += (int32_t)row[j];', header_src)
+                self.assertIn('soma_matvec_int8_sparse(SOMA_RECURRENT_WEIGHT_Q[l]', header_src)
+                self.assertIn('soma_matvec_int8_sparse(SOMA_READOUT_WEIGHT_Q[l]', header_src)
             else:
-                self.assertIn('if (s->spikes[l][j] != 0.0f) acc +=', header_src)
+                self.assertIn('if (spikes[j] != 0u) acc += row[j];', header_src)
+                self.assertIn('soma_matvec_sparse(SOMA_RECURRENT_WEIGHT[l]', header_src)
+                self.assertIn('soma_matvec_sparse(SOMA_READOUT_WEIGHT[l]', header_src)
             self.assertIn('ESP32-S3 N16R8', format_budget_summary(budget))
+
+            # Verify budget matches exact static array bytes.
+            n_mats = 4 if dynamic_decay else 3
+            vec_bytes = (layers * (2 * width + 2) + width) * 4
+            expected_fp32_bytes = layers * n_mats * (width * width * 4) + vec_bytes
+            expected_int8_bytes = layers * n_mats * (width * width + width * 4) + vec_bytes
+            self.assertEqual(budget['fp32_weight_bytes'], expected_fp32_bytes)
+            self.assertEqual(budget['int8_weight_bytes'], expected_int8_bytes)
 
             harness_path.write_text(HARNESS_TEMPLATE, encoding='utf-8')
             compile_res = subprocess.run(
@@ -178,9 +200,8 @@ class TestExportSomaC(unittest.TestCase):
         header_line = out_lines[0].split()
         self.assertEqual(header_line[0], 'STATE_BYTES')
         c_state_bytes = int(header_line[1])
-        expected_state_bytes = core.state_bytes(4)
-        self.assertEqual(c_state_bytes, expected_state_bytes)
-        self.assertEqual(budget['fp32_state_bytes'], expected_state_bytes)
+        self.assertEqual(c_state_bytes, budget['state_ram_bytes'])
+        self.assertEqual(budget['fp32_state_bytes'], core.state_bytes(4))
 
         c_rows = [[float(tok) for tok in line.split()] for line in out_lines[1:]]
         c_mat = torch.tensor(c_rows, dtype=torch.float32)
@@ -206,6 +227,7 @@ class TestExportSomaC(unittest.TestCase):
             dynamic_decay=False,
             hard_sigmoid=False,
             voltage_clamp=4.0,
+            max_diff_tol=1e-5,
         )
 
     def test_no_voltage_clamp(self):
@@ -223,19 +245,20 @@ class TestExportSomaC(unittest.TestCase):
             hard_sigmoid=True,
             voltage_clamp=4.0,
             quantize_int8=True,
+            max_diff_tol=1e-5,
         )
 
-    def test_sigmoid_lut_matches_standard_sigmoid(self):
+    def test_static_decay_ignores_sigmoid_lut_exact(self):
         self._run_export_and_compare(
             seed=29,
             dynamic_decay=False,
             hard_sigmoid=False,
             voltage_clamp=4.0,
             sigmoid_lut=True,
-            max_diff_tol=5e-3,
+            max_diff_tol=1e-5,
         )
 
-    def test_int8_static_decay_sigmoid_lut(self):
+    def test_int8_static_decay_ignores_sigmoid_lut_exact(self):
         self._run_export_and_compare(
             seed=31,
             dynamic_decay=False,
@@ -243,7 +266,28 @@ class TestExportSomaC(unittest.TestCase):
             voltage_clamp=4.0,
             quantize_int8=True,
             sigmoid_lut=True,
+            max_diff_tol=1e-5,
+        )
+
+    def test_dynamic_decay_sigmoid_lut(self):
+        self._run_export_and_compare(
+            seed=37,
+            dynamic_decay=True,
+            hard_sigmoid=False,
+            voltage_clamp=4.0,
+            sigmoid_lut=True,
             max_diff_tol=5e-3,
+        )
+
+    def test_odd_width_state_padding_budget(self):
+        self._run_export_and_compare(
+            seed=41,
+            dynamic_decay=False,
+            hard_sigmoid=True,
+            voltage_clamp=4.0,
+            width=7,
+            layers=1,
+            max_diff_tol=1e-5,
         )
 
 
