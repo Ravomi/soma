@@ -1,7 +1,0 @@
-Because the confirmatory two-bit stream evaluation (E1/E2) rejected the SNN-specific silent-memory hypothesis, we did not launch the planned external-validity suite (E5).
-We document the three candidate benchmarks as open future work for testing whether the \emph{representation-before-readout} optimization transient persists at larger scale or on natural text:
-\begin{enumerate}
-    \item \textbf{Multi-Query Associative Recall (MQAR):} Evaluating the matched-state accessibility gap on the standard Zoology recall benchmark~\citep{arora2024zoology}.
-    \item \textbf{Probing a Public Spiking LM:} Applying the frozen pre-query probing and counterfactual control protocol to the publicly released \textsc{SpikeGPT}-216M checkpoint~\citep{zhu2023spikegpt}.
-    \item \textbf{Scaled Byte-Level Natural Text:} Scaling width to $256$--$1024$ and depth to $4$--$8$ layers (after fusing the Python time loop for GPU throughput and verifying numerical equivalence against the reference \texttt{SpikingBlock}), evaluating distance-bucketed byte-level NLL and structural probes on PG-19 or enwik8.
-\end{enumerate}

@@ -1,9 +1,0 @@
-\paragraph{Limitations.}
-First, our confirmatory E1/E2 evaluation covers a $2$-layer, width-$48$ ($768\text{ B}$ state) model on a synthetic two-bit continual stream; whether the slower optimization transient of spiking readouts persists at larger widths or on natural-language corpora remains untested after we halted downstream experiments per our pre-specified kill criteria.
-Second, linear probe accuracy measures linear decodability, not whether the backbone uses that information; conversely, partial state swapping can create off-manifold state combinations.
-Third, our PyTorch implementation executes dense matrix operations step by step, so firing rates cannot be translated directly into wall-clock speedups or energy savings without dedicated sparse hardware measurements.
-
-\paragraph{Conclusion.}
-We tested the \emph{silent memory} hypothesis for spiking recurrent language models under a state-byte-matched, multi-budget confirmatory protocol ($10$ fresh seeds, $450$ runs).
-While moderate-budget runs ($U=256$) replicate a large decoding--usage gap ($16.52$--$17.73\text{ pp}$ at distance $64$), increasing training to $U=4096, \text{lr}=0.01$ closes the gap to $1.06\text{ pp}$ ($98.27\%$ backbone accuracy at distance $64$ and $97.23\%$ at distance $128$), with no excess gap relative to state-matched LSTM or GRU baselines.
-We therefore reject the SNN-specific silent-memory claim and document this optimization-transient finding as a negative result for TMLR/workshop dissemination, pivoting project effort toward multi-agent spiking communication and edge deployment.

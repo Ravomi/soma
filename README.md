@@ -4,7 +4,7 @@
 
 **有限状态脉冲循环网络中的记忆、遗忘与读出瓶颈研究。**
 
-[项目介绍](#intro) · [当前主线](#mainline) · [快速开始](#start) · [模型结构](#model) · [仓库结构](#layout) · [已有结论](#findings) · [研究路线](#roadmap) · [数据与分词器](#data)
+[项目介绍](#intro) · [快速开始](#start) · [模型结构](#model) · [仓库结构](#layout) · [已有结论](#findings) · [当前方向](#roadmap) · [数据与分词器](#data)
 
 Python 3.12 ｜ PyTorch ｜ CPU / Apple Silicon / CUDA
 
@@ -21,45 +21,12 @@ Python 3.12 ｜ PyTorch ｜ CPU / Apple Silicon / CUDA
 | 想了解什么？ | 从这里读起 |
 | --- | --- |
 | 阶跃函数与脉冲时间循环 | [model/model_soma.py](model/model_soma.py) |
-| NeurIPS 2027 论文大纲与判死线 | [docs/paper_outline.md](docs/paper_outline.md) |
-| 研究协议与统计决策规则 | [docs/neurips_protocol.md](docs/neurips_protocol.md) |
+| 无词表常驻核心与多智能体总线 | [docs/soma_core_architecture.md](docs/soma_core_architecture.md) |
+| RV1106 真机基准与并发实测 | [docs/rv1106.md](docs/rv1106.md) |
 | 已有探索实验完整日志（Ⅰ–XIII） | [docs/experiment_log.md](docs/experiment_log.md) |
 | 逐 token 推理与整段前向一致性 | [tests/test_soma.py](tests/test_soma.py) |
 
-> 当前为**研究原型，不包含已训练权重**。仓库附带的 4 条预训练文本和 2 条对话仅用于验证训练与推理流程，不代表通用语言能力。
-
-<a id="mainline"></a>
-
-# 📌 当前主线：Silent Memory
-
-目标为 **NeurIPS 2027** 论文草案（工作标题：*Silent Memory: Spiking Recurrent Language Models Retain Facts They Cannot Transmit*，见 [docs/paper_outline.md](docs/paper_outline.md)）。核心假说：在二值通信的脉冲循环 LM 中，任务信息会在模型自身输出退化到随机水平之后，仍长期留在阈值下的膜电位中；这种「可解码但未被使用」的缺口大于等状态字节的门控循环网络。
-
-### 已有探索证据（非确认性结果）
-
-以下数据来自 3 个探索性种子（`42`、`44`、`45`），模型为 2 层、宽度 `48`、FP32 单序列状态 `768 B` 的二值 Soma，详见 [docs/experiment_log.md §Ⅻ](docs/experiment_log.md) 与 [docs/calibration26.md](docs/calibration26.md)：
-
-- **距离 64 的可解码缺口**：主干全词表 top-1 单题准确率约 `50%`（GPU §Ⅻ 为 `50.0%`，CPU 复核为 `49.97%`；成对准确率 `2.8%`）；冻结主干后，查询前第一层膜电位线性探针为 `70.5%`（三个种子 `73.2%` / `66.5%` / `71.9%`），一层脉冲探针为 `51.2%`，训练与校准标签打乱 10 次后均值为 `49.9%`。
-- **原路径干预**：仅交换配对中查询前第一层膜电位时，正确与相反答案的 logit 差平均变化在距离 4 为 `−3.35`，在距离 64 仅 `−0.009`。
-- **跨距离读出失败**：固定距离 4 的膜电位读出器直接用于距离 64，单题仅 `50.10%`；按键仅调整阈值也只有 `50.81%`；按距离重拟合单题为 `71.03%`（成对 `42.19%`，配对排序 `98.70%`）。
-
-**这些结果尚不能证明的内容：**
-
-- 探针可解码 ≠ 原主干在使用该信息；
-- 配对排序 `98.70%` 允许同时比较两个反事实样本的相对分数，不等于单样本部署能力；
-- 目前仅为 3 个探索种子的现象，尚未在确认种子（`51–60`）、多训练预算、门控 RNN 基线和自然文本上检验。
-
-### 计划实验（E1–E7，均未运行）
-
-以下实验的完整协议、网格与判死标准见 [docs/neurips_protocol.md](docs/neurips_protocol.md) 与 [experiments/neurips/README.md](experiments/neurips/README.md)。在原始 JSONL 与汇总结果挂到对应 Issue 前，均不视为已有结果。
-
-| ID | Issue | 问题 | 脚本 | 状态 |
-| --- | --- | --- | --- | --- |
-| E1 / E2 | [#38](https://github.com/Ravomi/soma/issues/38) | 768 B 状态下二值 Soma 缺口是否大于 LSTM/GRU？是否随更新步数与学习率消失？ | [benchmark_silent.py](benchmark_silent.py) | **已完成（触发止损）** |
-| E3 | [#39](https://github.com/Ravomi/soma/issues/39) | 冻结主干，仅用距离 4/16/32 训练距离无关读出，能否恢复距离 64 单题准确率？ | [experiments/neurips/e3_readout.py](experiments/neurips/e3_readout.py) | 止损关闭（`not planned`） |
-| E4 | [#41](https://github.com/Ravomi/soma/issues/41) | 缺口来自二值传出还是减法复位（`*-noreset` 析因）？读出方向如何随距离漂移？ | [benchmark_silent.py](benchmark_silent.py)、[experiments/neurips/e4_geometry.py](experiments/neurips/e4_geometry.py) | 止损关闭（`not planned`） |
-| E5 | [#40](https://github.com/Ravomi/soma/issues/40) | 缺口是否扩展到更大宽度/层数与自然文本（PG-19 / enwik8、MQAR、SpikeGPT-216M）？ | 未编写 | 止损关闭（`not planned`） |
-| E6 | [#42](https://github.com/Ravomi/soma/issues/42) | 能否以接近二值的通信量做最小修复并胜过等参加宽 Soma？ | 未编写 | 止损关闭（`not planned`） |
-| E7 | [#43](https://github.com/Ravomi/soma/issues/43) | 缺口如何随状态字节（192 B–3 KiB）变化？对角线性 SSM 表现如何？ | [benchmark_silent.py](benchmark_silent.py)（`--width`、`ssm`） | 止损关闭（`not planned`） |
+> 当前为**研究与工程原型，不包含已训练权重**。仓库附带的 4 条预训练文本和 2 条对话仅用于验证训练与推理流程，不代表通用语言能力。
 
 <a id="start"></a>
 
@@ -83,13 +50,7 @@ uv pip install -r requirements.txt --torch-backend cpu
 python -m unittest discover -s tests -v
 ```
 
-运行实验入口冒烟测试（数秒完成，仅校验脚本可执行，不产生科学结论）：
-
-```bash
-experiments/neurips/run.sh smoke
-```
-
-运行单个 E1 作业，复现 [docs/calibration26.md](docs/calibration26.md) 中种子 `42` 的主干基准（距离 4 单题/成对：`88.67 / 77.54`，距离 64：`49.80 / 3.32`）：
+运行单个多架构对比基准，复现 [docs/calibration26.md](docs/calibration26.md) 中种子 `42` 的主干基准（距离 4 单题/成对：`88.67 / 77.54`，距离 64：`49.80 / 3.32`）：
 
 ```bash
 python -B benchmark_silent.py --modes binary --seeds 42 --ages 4 64
@@ -162,9 +123,8 @@ soma/
 ├── dataset/               # lm_dataset.py、示例 pretrain.jsonl / sft.jsonl
 ├── trainer/               # train.py（预训练与助手掩码微调）
 ├── eval_llm.py            # 流式生成入口
-├── experiments/neurips/   # NeurIPS 批量启动器 run.sh、e3_readout.py (#39)、e4_geometry.py (#41)
-├── docs/                  # paper_outline.md、neurips_protocol.md、experiment_log.md、
-│                          #   calibration26.md、gate33.md、soma_core_architecture.md
+├── docs/                  # experiment_log.md、calibration26.md、gate33.md、
+│                          #   soma_core_architecture.md、rv1106.md
 ├── export_soma_c.py       # 无词表 SomaCore 导出为 C99 头文件
 ├── tools/rv1106/          # RV1106 真机测试、RKNN 转换和视觉并发基准
 ├── tests/                 # 单元测试
@@ -200,13 +160,12 @@ soma/
 
 <a id="roadmap"></a>
 
-# 📌 研究路线与副线
+# 📌 当前方向
 
-任务与待办均通过 GitHub Issues 管理：
+项目当前聚焦工程实现与端侧验证，不再预设论文目标。具体任务通过 GitHub Issues 管理：
 
-- **NeurIPS 2027 主线**：[#38](https://github.com/Ravomi/soma/issues/38)（E1/E2）、[#39](https://github.com/Ravomi/soma/issues/39)（E3）、[#41](https://github.com/Ravomi/soma/issues/41)（E4）、[#40](https://github.com/Ravomi/soma/issues/40)（E5）、[#42](https://github.com/Ravomi/soma/issues/42)（E6）、[#43](https://github.com/Ravomi/soma/issues/43)（E7）。阶段决策与判死线见 [docs/paper_outline.md](docs/paper_outline.md)。
-- **RV1106 部署**可对比 Cortex-A7 标量、NEON、RKNN 三种输入投影，并测试 YOLOv5s 与 50 Hz SomaCore 并发。见 [真机记录与复现命令](docs/rv1106.md) 和 [核心架构](docs/soma_core_architecture.md)。
-- **多智能体与在线适应副线**：[#34](https://github.com/Ravomi/soma/issues/34)（门控脉冲总线）、[#35](https://github.com/Ravomi/soma/issues/35)（端侧免 BPTT 在线协同适应）。
+- **RV1106 部署**：对比 Cortex-A7 标量、NEON、RKNN 三种输入投影，并测试 YOLOv5s 与 50 Hz SomaCore 并发。见 [真机记录与复现命令](docs/rv1106.md) 和 [核心架构](docs/soma_core_architecture.md)。
+- **多智能体与在线适应**：[#34](https://github.com/Ravomi/soma/issues/34)（门控脉冲总线）、[#35](https://github.com/Ravomi/soma/issues/35)（端侧免 BPTT 在线协同适应）。
 - **基础工程与独立诊断**：[#37](https://github.com/Ravomi/soma/issues/37)（训练器有效 token 发放率掩码、验证集 PPL、断点续训）、[#33](https://github.com/Ravomi/soma/issues/33)（单键覆盖诊断复核）。
 
 <a id="data"></a>
