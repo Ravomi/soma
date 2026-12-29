@@ -101,14 +101,21 @@ def parse_server_event(raw_message: str | bytes) -> MossServerEvent:
             primitive=primitive,
         )
 
-    event_type = str(data.get('type') or data.get('event') or '')
-    if event_type == 'session_attached' or data.get('action') == 'session_attached':
-        sid = data.get('session_id')
+    event_type = str(data.get('type') or data.get('event') or data.get('action') or '')
+    nested = data.get('data') if isinstance(data.get('data'), dict) else {}
+    if event_type == 'session_attached':
+        sid = data.get('session_id') or nested.get('session_id')
         return MossServerEvent(
             kind='session_attached',
             session_id=str(sid) if sid is not None else None,
             raw=data,
         )
+
+    if event_type == 'session.updated':
+        err_msg = str(nested.get('error') or '')
+        if err_msg:
+            return MossServerEvent(kind='error', text=err_msg, raw=data)
+        return MossServerEvent(kind='session_updated', raw=data)
 
     if event_type == 'error' or 'error' in data:
         err = data.get('error')

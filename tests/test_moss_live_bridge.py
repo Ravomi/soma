@@ -48,6 +48,25 @@ class TestMossLiveBridge(unittest.TestCase):
         self.assertEqual(attached.kind, 'session_attached')
         self.assertEqual(attached.session_id, 'sess_123')
 
+        nested_attached = parse_server_event(
+            json.dumps(
+                {
+                    'action': 'session_attached',
+                    'data': {
+                        'actual_model_id': 'moss-live-1.1-2026-12-03',
+                        'session_id': 'sess_456',
+                    },
+                }
+            )
+        )
+        self.assertEqual(nested_attached.kind, 'session_attached')
+        self.assertEqual(nested_attached.session_id, 'sess_456')
+
+        updated = parse_server_event(
+            json.dumps({'action': 'session.updated', 'data': {'error': '', 'tools': []}})
+        )
+        self.assertEqual(updated.kind, 'session_updated')
+
         prim = parse_server_event(json.dumps({'delta': 'APPROACH(cup)'}))
         self.assertEqual(prim.kind, 'primitive')
         self.assertEqual(
