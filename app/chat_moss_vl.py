@@ -56,9 +56,13 @@ def _capture_camera_b64() -> str:
 
 def _format_reply(res: dict) -> str:
     elapsed = res.get('elapsed_s', '?')
-    if res.get('silent'):
+    text = str(res.get('text', ''))
+    for tag in ('<|round_start|>', '<|round_end|>', '<|silence|>', '<|response|>'):
+        text = text.replace(tag, '')
+    text = text.strip()
+    if res.get('silent') or not text:
         return f'[silence] ({elapsed}s)'
-    return f'{res.get("text", "")} ({elapsed}s)'
+    return f'{text} ({elapsed}s)'
 
 
 def handle_line(base_url: str, line: str) -> bool:
