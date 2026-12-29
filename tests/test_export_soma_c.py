@@ -150,7 +150,8 @@ class TestExportSomaC(unittest.TestCase):
                 self.assertIn('if (spikes[j] != 0u) acc += row[j];', header_src)
                 self.assertIn('soma_matvec_sparse(SOMA_RECURRENT_WEIGHT[l]', header_src)
                 self.assertIn('soma_matvec_sparse(SOMA_READOUT_WEIGHT[l]', header_src)
-            self.assertIn('ESP32-S3 N16R8', format_budget_summary(budget))
+            self.assertIn('RV1106 CPU', format_budget_summary(budget))
+            self.assertIn('SOMA_PROJECT_CURRENT(l, normed, current)', header_src)
 
             # Verify budget matches exact static array bytes.
             n_mats = 4 if dynamic_decay else 3

@@ -165,8 +165,8 @@ soma/
 ├── experiments/neurips/   # NeurIPS 批量启动器 run.sh、e3_readout.py (#39)、e4_geometry.py (#41)
 ├── docs/                  # paper_outline.md、neurips_protocol.md、experiment_log.md、
 │                          #   calibration26.md、gate33.md、soma_core_architecture.md
-├── export_soma_c.py       # 副线：无词表 SomaCore 导出为 C99 头文件 (ESP32-S3)
-├── tools/                 # bench_c_step.c 嵌入式单步基准
+├── export_soma_c.py       # 无词表 SomaCore 导出为 C99 头文件
+├── tools/rv1106/          # RV1106 真机测试、RKNN 转换和视觉并发基准
 ├── tests/                 # 单元测试
 └── benchmark_*.py         # 基准与诊断脚本：
     # 主线：benchmark_silent.py (#38/#41/#43)、benchmark_probe.py (#25)、
@@ -205,7 +205,7 @@ soma/
 任务与待办均通过 GitHub Issues 管理：
 
 - **NeurIPS 2027 主线**：[#38](https://github.com/Ravomi/soma/issues/38)（E1/E2）、[#39](https://github.com/Ravomi/soma/issues/39)（E3）、[#41](https://github.com/Ravomi/soma/issues/41)（E4）、[#40](https://github.com/Ravomi/soma/issues/40)（E5）、[#42](https://github.com/Ravomi/soma/issues/42)（E6）、[#43](https://github.com/Ravomi/soma/issues/43)（E7）。阶段决策与判死线见 [docs/paper_outline.md](docs/paper_outline.md)。
-- **嵌入式部署副线**：[#30](https://github.com/Ravomi/soma/issues/30)（ESP32-S3 N16R8 INT8 量化与真机延迟）、[#36](https://github.com/Ravomi/soma/issues/36)（`export_soma_c.py` 算子与内存精简），架构原型见 [docs/soma_core_architecture.md](docs/soma_core_architecture.md)。
+- **RV1106 部署**可对比 Cortex-A7 标量、NEON、RKNN 三种输入投影，并测试 YOLOv5s 与 50 Hz SomaCore 并发。见 [真机记录与复现命令](docs/rv1106.md) 和 [核心架构](docs/soma_core_architecture.md)。
 - **多智能体与在线适应副线**：[#34](https://github.com/Ravomi/soma/issues/34)（门控脉冲总线）、[#35](https://github.com/Ravomi/soma/issues/35)（端侧免 BPTT 在线协同适应）。
 - **基础工程与独立诊断**：[#37](https://github.com/Ravomi/soma/issues/37)（训练器有效 token 发放率掩码、验证集 PPL、断点续训）、[#33](https://github.com/Ravomi/soma/issues/33)（单键覆盖诊断复核）。
 

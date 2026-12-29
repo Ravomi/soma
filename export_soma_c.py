@@ -1,7 +1,6 @@
 """Export a vocabulary-free SomaCore model to a standalone, zero-malloc C99 header.
 
-Targeting embedded MCU deployment with ESP32-S3 N16R8 (16 MiB Flash,
-8 MiB PSRAM, 512 KiB internal SRAM) as the minimum hardware baseline.
+The RV1106 benchmark optionally offloads dense current projections to RKNN.
 """
 from __future__ import annotations
 
@@ -13,11 +12,6 @@ from typing import Any
 import torch
 
 from model.model_soma_core import SomaCore, SomaCoreConfig
-
-# Minimum hardware baseline: ESP32-S3 N16R8
-ESP32_S3_FLASH_BYTES = 16 * 1024 * 1024
-ESP32_S3_PSRAM_BYTES = 8 * 1024 * 1024
-ESP32_S3_SRAM_BYTES = 512 * 1024
 
 SIGMOID_LUT_SIZE = 256
 SIGMOID_LUT_MIN = -8.0
@@ -91,7 +85,7 @@ def _compute_static_decay(decay_logit: torch.Tensor, *, hard_sigmoid: bool) -> l
 
 
 def estimate_budget(model: SomaCore, *, sigmoid_lut: bool = False) -> dict[str, Any]:
-    """Compute exact exported FP32/INT8 Flash and SRAM footprints for ESP32-S3 N16R8."""
+    """Count C arrays, state and scratch buffers, excluding runtime overhead."""
     cfg = model.config
     w = cfg.width
     num_layers = cfg.num_hidden_layers
@@ -140,16 +134,13 @@ def estimate_budget(model: SomaCore, *, sigmoid_lut: bool = False) -> dict[str, 
         'fp16_state_bytes': fp16_state_bytes,
         'scratch_ram_bytes': scratch_ram_bytes,
         'total_ram_bytes': total_ram_bytes,
-        'fits_esp32_s3_fp32_flash': fp32_flash_bytes <= ESP32_S3_FLASH_BYTES,
-        'fits_esp32_s3_int8_flash': int8_flash_bytes <= ESP32_S3_FLASH_BYTES,
-        'fits_esp32_s3_sram': total_ram_bytes <= ESP32_S3_SRAM_BYTES,
     }
 
 
 def format_budget_summary(budget: dict[str, Any]) -> str:
     """Return a concise human-readable budget summary."""
     lines = [
-        'ESP32-S3 N16R8 Static Budget Estimate:',
+        'RV1106 CPU static array estimates (excludes RKNN and process overhead):',
         (
             f"  Model: width={budget['width']}, layers={budget['num_hidden_layers']}, "
             f"dynamic_decay={budget['dynamic_decay']}, hard_sigmoid={budget['hard_sigmoid']}, "
@@ -157,19 +148,17 @@ def format_budget_summary(budget: dict[str, Any]) -> str:
         ),
         f"  Params: {budget['params']:,}",
         (
-            f"  Flash static arrays (FP32): {budget['fp32_weight_bytes']:,} B "
-            f"({budget['fp32_weight_bytes'] / 1024:.2f} KiB) "
-            f"[fits 16 MiB: {budget['fits_esp32_s3_fp32_flash']}]"
+            f"  Static arrays (FP32): {budget['fp32_weight_bytes']:,} B "
+            f"({budget['fp32_weight_bytes'] / 1024:.2f} KiB)"
         ),
         (
-            f"  Flash static arrays (INT8 + FP32 scales/vectors): {budget['int8_weight_bytes']:,} B "
-            f"({budget['int8_weight_bytes'] / 1024:.2f} KiB) "
-            f"[fits 16 MiB: {budget['fits_esp32_s3_int8_flash']}]"
+            f"  Static arrays (INT8 + FP32 scales/vectors): {budget['int8_weight_bytes']:,} B "
+            f"({budget['int8_weight_bytes'] / 1024:.2f} KiB)"
         ),
     ]
     if budget['lut_bytes'] > 0:
         lines.append(
-            f"  Sigmoid LUT Flash: {budget['lut_bytes']:,} B "
+            f"  Sigmoid LUT: {budget['lut_bytes']:,} B "
             f"({budget['lut_bytes'] / 1024:.2f} KiB)"
         )
     lines.extend([
@@ -187,9 +176,8 @@ def format_budget_summary(budget: dict[str, Any]) -> str:
             f"({budget['scratch_ram_bytes'] / 1024:.2f} KiB)"
         ),
         (
-            f"  Total SRAM (state + scratch): {budget['total_ram_bytes']:,} B "
-            f"({budget['total_ram_bytes'] / 1024:.2f} KiB) "
-            f"[fits 512 KiB SRAM: {budget['fits_esp32_s3_sram']}]"
+            f"  State + scratch: {budget['total_ram_bytes']:,} B "
+            f"({budget['total_ram_bytes'] / 1024:.2f} KiB)"
         ),
     ])
     return '\n'.join(lines)
@@ -506,7 +494,9 @@ def export_soma_core_to_c(
         '            SOMA_LAYER_NORM_EPS[l],',
         '            normed',
         '        );',
-        '#if SOMA_INT8_WEIGHTS',
+        '#ifdef SOMA_PROJECT_CURRENT',
+        '        SOMA_PROJECT_CURRENT(l, normed, current);',
+        '#elif SOMA_INT8_WEIGHTS',
         '        soma_matvec_int8(SOMA_CURRENT_WEIGHT_Q[l], SOMA_CURRENT_SCALE[l], normed, current);',
         '#else',
         '        soma_matvec(SOMA_CURRENT_WEIGHT[l], normed, current);',

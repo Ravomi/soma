@@ -24,22 +24,21 @@
    - 下一步每个 Agent 仅通过 `bus_in` 接收其他 Agent 的总线脉冲汇总（不含自身）。
    - 支持 `collaborative=False` 开关，用于做“有通信 vs 无通信”消融。
 
-## 最低嵌入式部署基线：ESP32-S3 N16R8
+## RV1106 板端基准
 
-以 **ESP32-S3 N16R8**（双核 LX7 240MHz / 512KB SRAM / 8MB PSRAM / 16MB Flash）作为**最低支持硬件**，更高算力平台（边缘 Linux / NPU / GPU）可按相同结构等比放大。
+部署基准使用 IDO-EVB1106-V1 的单核 Cortex-A7 和 RKNPU。单个静态 SomaCore 的两层 `current` 可以分别编译为 RKNN INT8 的 1×1 卷积，CPU 继续更新膜电位、脉冲和稀疏读出。另有独立的视觉并发实验。实测方法和结果见 [RV1106 真机测试](rv1106.md)。
+
+### 多智能体静态估算
 
 以下预算由 `MultiAgentSoma.report_budget(weight_bytes=1, state_element_bytes=2)` 在快/慢双 Agent（`dynamic_decay=True`, `hard_sigmoid=True`, `bus_width=64`）配置下实测算出：
 
 | 档位 | 结构（Agent × 层 × 宽） | 总参数量 | INT8 权重估算 | FP16 状态 RAM | 总线通信 |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | **Tiny** | `2 × 2 × 64` | 82,560 | 80.6 KB | 1,040 B | 16 B/步 |
-| **Small（默认最低推荐）** | `2 × 2 × 128` | 296,192 | 289.2 KB | 2,064 B | 16 B/步 |
+| **Small** | `2 × 2 × 128` | 296,192 | 289.2 KB | 2,064 B | 16 B/步 |
 | **Medium** | `2 × 4 × 128` | 559,360 | 546.2 KB | 4,112 B | 16 B/步 |
 
-**部署放置约束**：
-- **片上 SRAM**：优先常驻每会话运行状态（1~4 KB）与当前步激活缓冲；Tiny 档权重亦可整体放入 SRAM，避免访问 PSRAM 带来的带宽延迟。
-- **Flash / PSRAM**：Small 及以上档位权重放 Flash mmap 或 Octal PSRAM，但需注意开启 Wi-Fi/BLE 协议栈后的剩余片上 SRAM。
-- **算子约束**：推理端优先使用 `hard_sigmoid=True` 避开 `exp()`，并将 `recurrent(spikes)` 与 `bus_in` 编译为稀疏条件加法（跳过二值 `0`）。
+上表仅估算双 Agent 的参数、状态和通信量。真机基准使用单个 SomaCore，C99 导出器按 FP32 膜电位和 `uint8_t` 脉冲存储状态，宽度 128、两层时为 1,280 B。模型文件、进程和 RKNN 缓冲区另占内存。
 
 ## 实测：单键无干扰写入 / 保持 / 读出诊断（`wayacuda` GPU 0）
 
@@ -53,12 +52,9 @@
   - 出现 2 次典型的读出/优化失稳：`static` seed 45 训练损失停在 `0.6804`（主干各距离 `47.66%~53.71%`，`readout_gap = 46.29%~52.34%`）；`dynamic` seed 44 在距离 1 主干 `48.44%`（其余距离 `100.0%`，`readout_gap = 51.56%`）。
 - **结论**：默认保持 `dynamic_decay=False`（静态二值省 25% Flash/MAC）；在单键无干扰条件下，瓶颈不在写入或保持，而在**覆盖后的读出路径 / 训练收敛稳定性**。
 
-## 静态二值 ESP32-S3 C99 导出产物
+## C99 导出与板端执行
 
-使用 [export_soma_c.py](../export_soma_c.py)（`--static-decay --hard-sigmoid --voltage-clamp 4.0`）导出并经 `gcc -std=c99 -O2 -Wall -Wextra -Werror` 编译通过（预计算 `SOMA_STATIC_DECAY`、`recurrent`/`readout` 均启用二值脉冲稀疏跳过、`SomaCoreState.spikes` 压缩为 `uint8_t`）：
-
-- `out/esp32/soma_core_tiny_static.h`（`64 × 2`）：`24,896` 参数，FP32 静态数组 `99,600 B`（`97.27 KiB`），INT8（含每行 FP32 scale 与 1D 向量）`27,408 B`（`26.77 KiB`），持久化状态 `640 B`（原 `1,024 B`），总 SRAM（状态 + 栈缓冲）`1,728 B`（`1.69 KiB`）。
-- `out/esp32/soma_core_small_static.h`（`128 × 2`）：`98,944` 参数，FP32 静态数组 `395,792 B`（`386.52 KiB`），INT8（含每行 FP32 scale 与 1D 向量）`103,952 B`（`101.52 KiB`），持久化状态 `1,280 B`（原 `2,048 B`），总 SRAM（状态 + 栈缓冲）`3,456 B`（`3.38 KiB`）。
+[导出器](../export_soma_c.py) 支持逐行 INT8 权重量化、预计算静态衰减和跳过零脉冲。默认生成独立 CPU 头文件。在包含头文件前定义 `SOMA_PROJECT_CURRENT(layer, normed, current)`，可替换每层输入投影。RV1106 真机基准在同一程序中切换 CPU 标量、NEON 和 RKNN 路径。
 
 ## 尚未实现（不在当前原型内）
 

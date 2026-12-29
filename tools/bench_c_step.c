@@ -1,6 +1,6 @@
 /* Minimal host micro-benchmark for exported SomaCore C99 headers.
  * Compile with:
- *   gcc -std=c99 -O2 -Wall -Wextra -Werror -include out/esp32/soma_core_small_static_int8_lut.h tools/bench_c_step.c -lm -o /tmp/bench_soma
+ *   gcc -std=c99 -O2 -Wall -Wextra -Werror -D_POSIX_C_SOURCE=199309L -include out/rv1106/w128/core.h tools/bench_c_step.c -lm -o /tmp/bench_soma
  */
 #define _POSIX_C_SOURCE 199309L
 #include <stdio.h>
