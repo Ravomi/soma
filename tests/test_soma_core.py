@@ -2,7 +2,7 @@ import unittest
 
 import torch
 
-from model.model_soma_core import (
+from soma.core import (
     MultiAgentSoma,
     SomaCore,
     SomaCoreConfig,

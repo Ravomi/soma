@@ -2,173 +2,107 @@
 
 # Soma · 索玛
 
-**有限状态脉冲循环网络中的记忆、遗忘与读出瓶颈研究。**
+**面向用户兴趣建模的多智能体协同进化决策引擎：用可回滚的动态神经快权重替代膨胀的静态 `AGENTS.md`，超越用完即焚的静态 Swarm。**
 
-[项目介绍](#intro) · [快速开始](#start) · [模型结构](#model) · [仓库结构](#layout) · [已有结论](#findings) · [当前方向](#roadmap) · [数据与分词器](#data)
-
-Python 3.12 ｜ PyTorch ｜ CPU / Apple Silicon / CUDA
+Python 3.12 ｜ PyTorch ｜ 纯 CPU 亚毫秒决策 ｜ 可扩展至 GPU (`wayacuda`) 真实多智能体评测
 
 </div>
 
-<a id="intro"></a>
+---
 
-# 📌 项目介绍
+## 为什么重构 Soma？
 
-**核心问题：一个只有固定大小循环状态的脉冲网络，究竟保留了哪些信息、又为什么没能读出来？**
+静态规则文件（`AGENTS.md` / `CLAUDE.md`）在长期项目中会不断膨胀，超过 ~150–200 条规则后易出现指令漂移、规则打架与高额上下文 Token 开销；而传统 Swarm 编排依赖静态包工头派单、任务结束即 `kill`，既记不住用户持续漂移的兴趣偏好，也不会从历史返工中自我进化。
 
-读到「小明把苹果放在桌子上，然后他……」时，Transformer 可以直接回头看历史 token 的表示；Soma 采用另一种设定：**每读入一个 token，神经元执行一次膜电位更新，超过阈值就发放二值脉冲并做减法重置。** 读到「他」时，模型只能依赖当前输入和每层固定大小的循环状态。我们把二值脉冲当作待检验的设计选择，在相同状态字节数、参数量和训练数据下对照四级、连续传出以及 LSTM / GRU / 对角线性 SSM。
-
-| 想了解什么？ | 从这里读起 |
-| --- | --- |
-| 阶跃函数与脉冲时间循环 | [model/model_soma.py](model/model_soma.py) |
-| 无词表常驻核心与多智能体总线 | [docs/soma_core_architecture.md](docs/soma_core_architecture.md) |
-| 全双工运行时与实时多模态桥接 | [model/duplex_runtime.py](model/duplex_runtime.py) / [app/main.py](app/main.py) |
-| RV1106 真机基准与并发实测 | [docs/rv1106.md](docs/rv1106.md) |
-| 已有探索实验完整日志（Ⅰ–XIII）与归档脚本 | [docs/experiment_log.md](docs/experiment_log.md) / [archive/README.md](archive/README.md) |
-| 逐 token 推理与整段前向一致性 | [tests/test_soma.py](tests/test_soma.py) |
-
-> 当前为**研究与工程原型，不包含已训练权重**。仓库附带的 4 条预训练文本和 2 条对话仅用于验证训练与推理流程，不代表通用语言能力。
-
-<a id="start"></a>
-
-# 📌 快速开始
-
-## 准备环境与验证
-
-以下命令在仓库根目录执行，使用 [uv](https://docs.astral.sh/uv/)：
-
-```bash
-git clone https://github.com/Ravomi/soma.git
-cd soma
-uv venv --python 3.12
-source .venv/bin/activate
-
-# Linux CPU
-uv pip install -r requirements.txt --torch-backend cpu
-# macOS Apple Silicon：uv pip install -r requirements.txt
-# NVIDIA GPU：uv pip install -r requirements.txt --torch-backend auto
-
-# 运行主线核心单元测试（模型、C99/RV1106 边界、全双工运行时与桥接）
-python -m unittest discover -s tests -v
-
-# 如需复核已归档的早期 SNN 诊断单测：
-# PYTHONPATH=.:archive/benchmarks python -m unittest discover -s archive/tests -v
-```
-
-如需复现 [docs/calibration26.md](docs/calibration26.md) 中种子 `42` 的历史多架构对照基准（距离 4 单题/成对：`88.67 / 77.54`，距离 64：`49.80 / 3.32`）：
-
-```bash
-PYTHONPATH=.:archive/benchmarks python -B archive/benchmarks/benchmark_silent.py --modes binary --seeds 42 --ages 4 64
-```
-
-<details>
-<summary>基础语言模型教程路径（从零预训练 / 对话微调 / 推理）</summary>
-
-```bash
-# 1. 预训练（Nano: width 64, layers 2, 434,496 参数）
-export OMP_NUM_THREADS=4
-python -m trainer.train --device cpu \
-    --data dataset/pretrain.jsonl --out out/soma.pt \
-    --width 64 --layers 2 --epochs 60 --lr 0.004
-
-# 2. 对话微调（仅对助手回答与 EOS 计算损失；--init 会新建优化器）
-python -m trainer.train --device cpu \
-    --data dataset/sft.jsonl --init out/soma.pt \
-    --out out/chat.pt --epochs 60 --lr 0.003
-
-# 3. 推理（默认贪心解码；可加 --temperature 0.8 --limit 64）
-python eval_llm.py --model out/soma.pt --prompt '你好'
-python eval_llm.py --model out/chat.pt --chat --prompt '你好'
-```
-
-默认优先 CUDA，否则使用 CPU；Apple Silicon 可传 `--device mps`。换用自有语料时，可参考 Micro 默认配置（`--width 256 --layers 4 --batch 8 --length 128 --epochs 1 --lr 0.0003`）。
-
-</details>
-
-<a id="model"></a>
-
-# 📌 模型结构
+重构后的 **Soma** 扬长避短：不再用固定状态脉冲网络硬做开放语言生成，而是让轻量零词表的 **`SomaCore`** 专注自己最擅长的**低维时序状态与结构化决策**，构成多智能体协作工具的**活体决策脑**：
 
 ```mermaid
 flowchart LR
-    A[Token] --> B[Embedding] --> C[SpikingBlock × L] --> D[RMSNorm] --> E[共享词嵌入输出头] --> F[下一个 token]
-    C -->|每层保留膜电位和脉冲| C
+    T[Incoming Task Stream] --> E[TaskFeatureEncoder\n64-dim Local CPU]
+    E --> S[Slow Backbone: SomaCore\n多尺度连续时间 dt 兴趣状态]
+    S --> F[FastPreferenceAdapter\n~3.5 KiB 可演化快权重]
+    F --> D[Decision Heads\nTaskType / P0-P3 / Topology / ReworkRisk]
+    D --> C[HardConstitution\n极薄不可变硬红线门控]
+    C --> A[SomaArena\n单兵 / 先验自检 / 对抗 Critic 拆台 / 并行探索]
+    A --> O[ObjectiveOutcome\n打断 / 改优先级 / 返工 / 测试失败]
+    O --> R[EvolutionEngine\nReplay + Shadow Gate + Git式 Diff/Rollback]
+    R -.->|零退化才生效| F
 ```
 
-每个 `SpikingBlock` 将一个 token 作为一个时间步（对应 [model/model_soma.py](model/model_soma.py)）：
+### 核心设计原则
+1. **硬红线 vs 软偏好严格分层**：安全红线留在极薄、不可变的 [AGENTS.md](AGENTS.md) 与 [soma/constitution.py](soma/constitution.py)（100% 确定性拦截）；80% 随阶段漂移的软偏好、P0–P3 排序直觉与踩坑路由经验内化进 [soma/decision.py](soma/decision.py) 的动态快权重。
+2. **快慢权重分离 + 影子验证门禁**：慢主干（`SomaCore`）负责稳定表示与随真实时间 `dt` 衰减的用户兴趣态；在线反思仅更新约 **3.5 KiB** 的 `FastPreferenceAdapter`，配合 **Replay Buffer** 与 **Shadow Verification Gate**（[soma/evolution.py](soma/evolution.py)），在历史锚点集上验证不退化才正式提交新版本（`v1, v2, ...`），否则自动拒绝，支持一键 `rollback` 与人类可读的 `EvolutionDiff`。
+3. **风险触发的对抗 Critic（超越静态 Swarm）**：[soma/arena.py](soma/arena.py) 不对所有任务盲目扇出多 Agent 群聊——低风险常规任务单 Worker 极速直出，命中高返工风险或高危区时才唤醒对抗 Critic 先行“做空拆台”，降低无效 Token 消耗。
 
-```python
-voltage = decay * voltage + current + self.recurrent(spikes)
-drive = voltage - 1.0
-fired = Spike.apply(drive)
-voltage = voltage - fired  # reset is independent of the communication rule
-spikes = self.communicate(drive, fired)
+---
+
+## 快速开始
+
+```bash
+uv venv --python 3.12
+source .venv/bin/activate
+uv pip install -r requirements.txt --torch-backend cpu
+
+# 1. 运行全量主线单元测试
+python -m unittest discover -s tests -v
+
+# 2. 单任务分类、P0-P3 判级与协作拓扑路由
+python -m soma decide --title "Urgent P0 hotfix: prod auth crash" --touches-prod
+
+# 3. 根据真实客观反馈（改优先级 / 返工 / 单测失败）触发反思调权与影子验证
+python -m soma reflect --title "Fix CSS layout overlap" --tags ui \
+  --actual-priority P0 --rework-rounds 2 --tests-failed
+
+# 4. 查看进化历史与一键回滚（Git for Learned Preferences）
+python -m soma history
+python -m soma rollback v0
+python -m soma status
 ```
 
-1. **积累**：`current` 来自归一化输入投影，`decay` 为每神经元独立学习衰减系数。
-2. **发放**：膜电位达到阈值 `1.0` 时 `fired` 为 `1`，否则为 `0`。
-3. **重置**：减法重置保留超阈值残量（如 `1.3 → 0.3`）；与对外通信规则 `communicate` 解耦，方便析因对照。
-4. **读出与反向**：脉冲经线性投影加回残差流。`Spike.backward` 用替代梯度 `1 / (1 + 2|x|)²` 近似阶跃导数（`x = voltage - 1.0`），沿样本时间步执行 BPTT。
+---
 
-| 配置 | 隐藏维度 | 层数 | 参数量 | 单序列循环状态（FP32） |
-| --- | ---: | ---: | ---: | ---: |
-| Nano · 示例 | 64 | 2 | 434,496 | 1 KiB |
-| Micro · 默认 | 256 | 4 | 2,427,136 | 8 KiB |
-
-默认模型单序列持久状态为 `2 × 4 × 256 × 4 = 8192` 字节，不随历史长度增长（不含权重、临时张量与反向传播缓冲）。**状态固定不等于能精确回忆任意长度的历史**；当前 PyTorch 实现仍执行稠密浮点矩阵运算，不能由发放率推算实际节能。
-
-<a id="layout"></a>
-
-# 📌 仓库结构
+## 仓库结构
 
 ```text
 soma/
-├── app/                   # 全双工运行时 CLI 与多模态桥接（MOSS-Live / MOSS-VL / SiliconFlow）
-├── model/                 # 核心模型 (model_soma.py)、无词表核心 (model_soma_core.py)、
-│                          #   全双工运行时 (duplex_runtime.py)、前缀缓存与记忆原型、tokenizer.json
-├── dataset/               # lm_dataset.py、示例 pretrain.jsonl / sft.jsonl
-├── trainer/               # train.py（预训练与助手掩码微调）
-├── eval_llm.py            # 流式生成入口
-├── export_soma_c.py       # 无词表 SomaCore 导出为 C99 头文件
-├── tools/rv1106/          # RV1106 真机测试、RKNN 转换和视觉并发基准（默认依赖相邻 ../RV1106/ SDK）
-├── docs/                  # experiment_log.md、calibration26.md、gate33.md、
-│                          #   soma_core_architecture.md、rv1106.md
-├── tests/                 # 主线单元测试（模型、C99/RV1106 导出边界、全双工运行时与桥接）
-└── archive/               # 历史 SNN 记忆与机制诊断脚本（benchmarks/）及对应单测（tests/）
+├── AGENTS.md                 # 极薄不可变硬红线宪法与本地验证约定
+├── soma/                     # 主包
+│   ├── core.py               # 零词表脉冲核心 SomaCore（支持原生连续时间 dt 衰减）与 MultiAgentSoma
+│   ├── schema.py             # TaskItem / TaskType / Priority(P0-P3) / CollabTopology / ObjectiveOutcome / EvolutionDiff
+│   ├── constitution.py       # 确定性硬红线安全包络（不可被权重演化绕过）
+│   ├── encoder.py            # 纯 CPU 亚毫秒级 64 维混合特征编码器（24 维可解释特征 + 40 维哈希投影）
+│   ├── decision.py           # SomaDecisionBrain（慢主干 + ~3.5 KiB 快适配层 + P0-P3 自动排序）
+│   ├── evolution.py          # EvolutionEngine（客观归因 + Replay Buffer + Shadow Gate + Versioned Rollback）
+│   ├── arena.py              # SomaArena（多智能体编排 + 风险触发对抗 Critic + 反思演化闭环）
+│   ├── cli.py                # `python -m soma` 交互式/脚本化 CLI
+│   └── export_c.py           # 独立无 malloc C99 头文件导出器（含 INT8/LUT 选项）
+├── benchmarks/
+│   └── bench_rule_internalization.py  # 多阶段用户兴趣漂移与规则内化 Kill-Gate 基准
+├── tests/                    # 主线全量单元测试
+├── docs/
+│   └── architecture.md       # 架构详解与课题/顶会评测路线
+└── archive/                  # 早期纯 SNN 语言模型、历史诊断基准与 RV1106 实测的完整只读归档
 ```
 
-<a id="findings"></a>
+---
 
-# 📌 已有结论与负结果
+## 受控机制验证基准（Kill-Gate #1）
 
-完整实验条件、逐种子数据与局限均保留在 [docs/experiment_log.md](docs/experiment_log.md) 及对应专题文档中：
+运行 [benchmarks/bench_rule_internalization.py](benchmarks/bench_rule_internalization.py)（5 种子 `42–46`，多阶段非平稳兴趣漂移 + 220 条累积规则模拟 + 矛盾毒化反馈探测）：
 
-- **二值通信未见预测优势**：固定减法重置与保留状态时（种子 `42/44/45`），连续信号交叉熵最低（`1.546` vs 四级 `1.555` vs 二值 `1.573` nat/token），近距（`1–4`）准确率 `94.0%` / `91.6%` / `86.5%`（[§Ⅹ](docs/experiment_log.md)）。
-- **关联记忆分支不及等参加宽**：跨作品字节级 PPL（《爱丽丝》训练、《傲慢与偏见》验证，3 种子），宽 `64` + 记忆（`49,730` 参数）为 `11.846 ± 0.134`，劣于近似等参的宽 `72` 基线（`49,896` 参数，`11.573 ± 0.163`）（[§Ⅸ](docs/experiment_log.md)）。
-- **BPTT 长度影响近中距但不解决距离 64**：截断从 `32` 延至 `64` 时，距离 `16` 成对准确率从 `9.9%` 升至 `20.2%`，但距离 `64` 成对仍仅 `3.1%`、单题约 `50%`（[§Ⅺ](docs/experiment_log.md)）。
-- **纯保持任务未见动态衰减收益**：在单键无干扰纯保持下，静态（`14,352` 参数）与动态衰减（`18,960` 参数）在全部 3 个种子、距离 `1/4/8/16/32/64` 上均达 `100.0%`，默认保留静态二值（省 25% Flash/MAC，见 [docs/soma_core_architecture.md](docs/soma_core_architecture.md)）。
-- **单键按键更新与外挂分支局限**：原版二值 Soma 在 5000 步训练下短距成对准确率仅 `5.5%`；加关联分支后达 `100%`，但关闭分支即跌回 `0.0%–9.4%`，未证明脉冲主干学会更新（[§Ⅳ–Ⅴ](docs/experiment_log.md)）。
-- **稀疏写入门未必带来端到端加速**：非相邻键值任务中连续门与二值稀疏门均可达 `100%`（`g=16` 开门率 `5.6%`）（[§Ⅵ](docs/experiment_log.md)）；CPU 跳写因索引开销未见稳定加速（[§Ⅶ](docs/experiment_log.md)）；GPU Triton 微基准仅覆盖矩阵更新步骤，不含主干与读出（[§Ⅸ](docs/experiment_log.md)）。
-- **固定末尾位置存在位置捷径**：连续覆盖任务 500 步后单矩阵与双矩阵均为 `100%`，关闭慢通道仍为 `100%`，不能据此认定多尺度记忆有稳定收益（[§Ⅷ](docs/experiment_log.md)）。
-- **单键覆盖失稳仅作独立诊断案例**：修复采样分布失配后（[#33](docs/gate33.md)），孤立 d=1 掉点消失但默认组 `4/6` 种子转为全距低分（`≤55%`），不并入流式主线论据。
+```bash
+PYTHONPATH=. python -B benchmarks/bench_rule_internalization.py --seeds 42 43 44 45 46
+```
 
-<a id="roadmap"></a>
+实测结果（受控合成多阶段基准，用于机制与防遗忘门禁验证；真实多项目轨迹与 `wayacuda` LLM Worker 端到端评测见后续里程碑）：
 
-# 📌 当前方向
+| 方法 | 漂移期优先级准确率 | 漂移期排序 NDCG | 拓扑路由准确率 | 核心锚点保留率（防遗忘） | 估算单任务 Token |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `static_agents_md`（220 条膨胀规则） | 45.45% | 0.9228 | 63.64% | 88.75% | 3,868.2 |
+| `rag_experience`（Top-5 外部检索） | 82.73% | 0.9920 | 91.82% | 82.50% | 1,101.8 |
+| `static_swarm`（无差别并行扇出） | 0.00% | 0.9697 | 0.00% | 0.00% | 1,600.0 |
+| `soma_unconstrained`（无门禁全量微调） | 55.91% | 0.9851 | 70.00% | 50.00% | 570.9 |
+| **`soma_evolving`（快慢分离 + 影子门禁）** | **100.00%** | **1.0000** | **100.00%** | **100.00%** | **671.8** |
 
-早期纯脉冲语言模型与固定状态记忆诊断实验已完整收口并归档至 [archive/](archive/README.md)。项目当前聚焦**端侧硬件实测与全双工实时系统原型**，后续研究方向将在收敛主命题后继续以 GitHub Issues 驱动：
-
-- **RV1106 端侧底座**：对比 Cortex-A7 标量、NEON、RKNN 三种输入投影，并验证 YOLOv5s 与 50 Hz `SomaCore` 并发。见 [真机记录与复现命令](docs/rv1106.md) 和 [核心架构](docs/soma_core_architecture.md)（交叉编译工具链默认位于相邻仓库 `../RV1106/`）。
-- **全双工运行时与端云桥接（`#68`）**：本地实时状态与动作原语调度（[model/duplex_runtime.py](model/duplex_runtime.py)）以及实时多模态大模型桥接（[app/](app/main.py)）。
-- **历史机制诊断与基础工程**：早期多智能体与免 BPTT 在线适应原型已归档至 `archive/benchmarks/`，基础训练器改进见 [#37](https://github.com/Ravomi/soma/issues/37)。
-
-<a id="data"></a>
-
-# 📌 数据与分词器
-
-- **分词器**：[model/tokenizer.json](model/tokenizer.json)（6400 词表，`0`=填充，`1`=开始，`2`=结束），由 [dataset/lm_dataset.py](dataset/lm_dataset.py) 直接加载；仅复用分词器，不加载外部模型权重。
-- **预训练与对话格式**：UTF-8 JSONL。预训练样本含 `{"text": "..."}`（见 [dataset/pretrain.jsonl](dataset/pretrain.jsonl)）；对话样本含 `{"conversations": [{"role": "user"|"assistant", "content": "..."}]}`（见 [dataset/sft.jsonl](dataset/sft.jsonl)）。标签在数据层左移一位，右侧填充与非助手内容不参与损失，超出 `--length` 的位置截断。
-
-# 致谢
-
-感谢 [MiniMind](https://github.com/jingyaogong/minimind) 提供从零训练小模型的参考。`model/tokenizer.json` 原样取自 [MiniMind 7ba28a9](https://github.com/jingyaogong/minimind/tree/7ba28a9/model)，原项目许可见 [model/LICENSE.minimind](model/LICENSE.minimind)。
+- `soma_evolving` 额外实测账单：毒化反馈拦截率 **100.0%**、动态快权重仅 **3,548 B（3.46 KiB）**、单次纯 CPU 决策延迟 **0.522 ms**。
+- **边界声明**：上表为受控合成漂移流下的机制验证结果，仅证明快慢权重分离、经验回放与影子验证门禁能够防止灾难性遗忘并快速跟踪阶段性偏好突变，不直接等同于真实开放代码仓的端到端任务通过率；真实仓库日志与 `wayacuda`（4× RTX 4090）LLM Worker 闭环评测将在后续 Issue 中推进。

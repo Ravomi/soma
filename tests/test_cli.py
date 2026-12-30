@@ -1,0 +1,70 @@
+"""End-to-end tests for the ``python -m soma`` CLI."""
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+
+from soma.cli import main as cli_main
+
+
+class TestSomaCLI(unittest.TestCase):
+    def _run(self, *args: str) -> str:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli_main(list(args))
+        self.assertEqual(rc, 0)
+        return buf.getvalue()
+
+    def test_full_cli_lifecycle_decide_prioritize_reflect_rollback(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state = str(Path(tmpdir) / 'brain.pt')
+            tasks_file = Path(tmpdir) / 'tasks.json'
+            tasks_file.write_text(
+                json.dumps([
+                    {'task_id': 'a', 'title': 'Minor typo in README docs', 'tags': ['docs']},
+                    {'task_id': 'b', 'title': 'Urgent P0 prod auth crash', 'touches_prod': True},
+                ]),
+                encoding='utf-8',
+            )
+
+            # 1. Decide & prioritize
+            dec_json = json.loads(
+                self._run('--state', state, '--json', 'decide', '--title', 'Urgent P0 crash', '--touches-prod')
+            )
+            self.assertEqual(dec_json['priority'], 0)
+
+            ranked = json.loads(self._run('--state', state, '--json', 'prioritize', str(tasks_file)))
+            self.assertEqual(ranked[0]['task_id'], 'b')
+            self.assertEqual(ranked[-1]['task_id'], 'a')
+
+            # 2. Reflect & persist
+            ref = json.loads(
+                self._run(
+                    '--state', state, '--json', 'reflect',
+                    '--title', 'Fix CSS layout shift',
+                    '--tags', 'ui',
+                    '--actual-priority', 'P0',
+                    '--rework-rounds', '2',
+                    '--tests-failed',
+                )
+            )
+            self.assertTrue(ref['accepted'])
+            self.assertEqual(ref['version'], 'v1')
+
+            # 3. History & status
+            hist = json.loads(self._run('--state', state, '--json', 'history'))
+            self.assertEqual(len(hist), 2)
+            self.assertTrue(hist[-1]['active'])
+
+            status = json.loads(self._run('--state', state, '--json', 'status'))
+            self.assertEqual(status['active_version'], 'v1')
+
+            # 4. Rollback
+            rb = json.loads(self._run('--state', state, '--json', 'rollback', 'v0'))
+            self.assertEqual(rb['active_version'], 'v0')
+
+
+if __name__ == '__main__':
+    unittest.main()

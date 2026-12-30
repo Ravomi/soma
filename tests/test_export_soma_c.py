@@ -6,8 +6,8 @@ from pathlib import Path
 
 import torch
 
-from export_soma_c import export_soma_core_to_c, format_budget_summary
-from model.model_soma_core import SomaCore, SomaCoreConfig
+from soma.core import SomaCore, SomaCoreConfig
+from soma.export_c import export_soma_core_to_c, format_budget_summary
 
 
 HARNESS_TEMPLATE = r"""
@@ -84,7 +84,7 @@ class TestExportSomaC(unittest.TestCase):
         ref_core = core
         if quantize_int8:
             import copy
-            from export_soma_c import _quantize_rows_int8
+            from soma.export_c import _quantize_rows_int8
             ref_core = copy.deepcopy(core)
             with torch.no_grad():
                 for layer in ref_core.layers:
@@ -150,7 +150,7 @@ class TestExportSomaC(unittest.TestCase):
                 self.assertIn('if (spikes[j] != 0u) acc += row[j];', header_src)
                 self.assertIn('soma_matvec_sparse(SOMA_RECURRENT_WEIGHT[l]', header_src)
                 self.assertIn('soma_matvec_sparse(SOMA_READOUT_WEIGHT[l]', header_src)
-            self.assertIn('RV1106 CPU', format_budget_summary(budget))
+            self.assertIn('Embedded CPU', format_budget_summary(budget))
             self.assertIn('SOMA_PROJECT_CURRENT(l, normed, current)', header_src)
 
             # Verify budget matches exact static array bytes.

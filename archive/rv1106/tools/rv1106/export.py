@@ -5,8 +5,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from export_soma_c import export_soma_core_to_c, _quantize_rows_int8
-from model.model_soma_core import SomaCore, SomaCoreConfig
+from soma.core import SomaCore, SomaCoreConfig
+from soma.export_c import _quantize_rows_int8, export_soma_core_to_c
 
 
 def export(directory, width, checkpoint=None):

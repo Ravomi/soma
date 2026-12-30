@@ -1,15 +1,16 @@
-# Archive · 早期 SNN 记忆与机制诊断归档
+# Archive · 历史研究线与嵌入式测试只读归档
 
-本目录存放 Soma 早期脉冲语言模型与固定状态记忆机制的诊断基准脚本与单元测试（对应 [docs/experiment_log.md](../docs/experiment_log.md)、[docs/calibration26.md](../docs/calibration26.md) 与 [docs/gate33.md](../docs/gate33.md) 中记录的历史实验与负结果）。
+本目录保留 Soma 重构前的全部历史实验代码、测试与文档（Git 历史完整保留），供历史结论复核使用；主线开发聚焦根目录 [soma/](../soma/)：
 
-## 运行方式
+- `archive/benchmarks/` & `archive/tests/`：早期纯 SNN 固定状态记忆、静默记忆预注册、多智能体脉冲总线与免 BPTT 在线适应诊断脚本及对应单测。
+- `archive/legacy/`：早期 6400 词表微型语言模型教程（`model/`, `dataset/`, `trainer/`, `eval_llm.py`）、Phase 1 机器人桥接原型（`app/`）与旧版根级 `export_soma_c_v1.py`。
+- `archive/docs/`：早期实验记录（`experiment_log.md`、`calibration26.md`、`gate33.md`）。
+- `archive/rv1106/`：RV1106 开发板（单核 Cortex-A7 + RKNPU）实测记录、脚本与测试归档。
 
-在仓库根目录执行：
+## 历史归档复现提示
+
+如需复核旧 SNN 诊断基准（因已迁入 `archive/legacy/`），请在仓库根目录指定搜索路径：
 
 ```bash
-# 运行全部归档单测
-PYTHONPATH=.:archive/benchmarks python -m unittest discover -s archive/tests -v
-
-# 运行单个历史基准示例
-PYTHONPATH=.:archive/benchmarks python -B archive/benchmarks/benchmark_silent.py --modes binary --seeds 42 --ages 4 64
+PYTHONPATH=archive/legacy:archive/benchmarks python -B archive/benchmarks/benchmark_silent.py --modes binary --seeds 42 --ages 4 64
 ```
