@@ -22,7 +22,7 @@
 ### Layer 2：快慢权重分离的决策脑（`soma/core.py` + `soma/encoder.py` + `soma/decision.py`）
 - **特征编码器（`TaskFeatureEncoder`）**：64 维纯 CPU 混合向量 = 前 24 维显式可解释工程/交互特征 + 后 40 维确定性符号哈希投影（后续可无缝替换为冻结轻量语义 Embedding）。
 - **慢主干（Slow Backbone）**：`SomaCore` 维护跨任务持续演化的隐状态，支持闭式连续时间衰减 $\alpha(\Delta t) = \alpha_0^{\Delta t / \Delta t_{\text{ref}}}$，使近期用户焦点和刚踩过的坑自然拥有更高权重，旧阶段噪音随时间平滑衰减。
-- **快适配层（`FastPreferenceAdapter`，~3.5 KiB）**：由低秩状态残差调制（`width -> rank -> width`，末层零初始化）和显式特征直连快偏置构成。在线反思时仅更新快适配层、完全冻结慢主干，使所有偏好偏移均可直接映射回显式语义维度，产出人类可审计的 `preference_shifts`。
+- **快适配层（`FastPreferenceAdapter`，`width=32` 为 3,948 B / 默认 `width=64` 为 5,996 B）**：由低秩状态残差调制（`width -> rank -> width`，末层零初始化）和显式特征直连快偏置（覆盖任务分类、P0–P3 优先级、协作拓扑、返工风险与 4 个隔离评审视角门控）构成。在线反思时仅更新快适配层、完全冻结慢主干，使所有偏好偏移均可直接映射回显式语义维度，产出人类可审计的 `preference_shifts`。
 
 ### Layer 3：客观反思与影子验证门禁（`soma/evolution.py`）
 - **拒绝空泛自评**：只从 `ObjectiveOutcome` 采集客观工程与交互信号（用户打断、手动改 P0、否决方案、返工轮次、测试失败、Critic 真实抓出缺陷）。
@@ -34,7 +34,7 @@
 ### Layer 4：超越 Swarm 的多智能体协作编排（`soma/arena.py`）
 - **决策 Agent（Soma）**：按当前用户兴趣与历史返工记忆，输出 `TaskType`、`P0–P3` 优先级与 `CollabTopology`（`SINGLE_FAST` / `VERIFY_FIRST` / `CRITIC_GATED` / `PARALLEL_EXPLORE`）。
 - **领域执行 Agents（Workers）**：按 `TaskType` 路由执行。
-- **对抗 Critic Agent（做空拆台）**：仅在 Soma 预测高返工风险或高危路由时按需唤醒，在交付给用户前拦截缺陷，消除静态 Swarm 对简单任务无差别群聊的 Token 浪费。
+- **上下文隔离稀疏评审池（`ReviewLens` + `IsolatedReviewPacket`）**：仅在 Soma 预测中高返工风险或硬红线触发时按需稀疏唤醒 `MINIMALISM` / `DESIGN_RISK` / `CODE_FACT` / `READINESS` 中的 1–2 个视角，强制剥离历史聊天记录以打破确认偏误，并通过用户采纳/驳回结果持续演化视角路由权重。
 - **反思演化 Agent（EvolutionEngine）**：任务收尾后自动回收客观结果并推进下一代快权重，形成**“用户兴趣演化 ↔ 多智能体分工策略演化”**双向协同进化闭环。
 
 ---
