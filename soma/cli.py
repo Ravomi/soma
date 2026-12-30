@@ -20,7 +20,7 @@ from typing import Any
 from soma.constitution import HardConstitution
 from soma.decision import SomaDecisionBrain
 from soma.evolution import EvolutionEngine
-from soma.schema import CollabTopology, ObjectiveOutcome, Priority, TaskItem, TaskType
+from soma.schema import CollabTopology, ObjectiveOutcome, Priority, ReviewLens, TaskItem, TaskType
 
 DEFAULT_STATE_PATH = Path('.soma/brain.pt')
 
@@ -53,9 +53,10 @@ def _task_from_dict(raw: dict[str, Any], index: int = 0) -> TaskItem:
 def _format_decision(d) -> str:
     flags = ', '.join(f'{v.rule_id}({v.severity})' for v in d.constitution_flags)
     flag_str = f' | guard=[{flags}]' if flags else ''
+    lenses = ','.join(l.value for l in d.selected_lenses) if d.selected_lenses else 'none'
     return (
         f'[{d.priority.name} score={d.priority_score:.2f}] '
-        f'type={d.task_type.value} topology={d.topology.value} '
+        f'type={d.task_type.value} topology={d.topology.value} lenses=[{lenses}] '
         f'rework_risk={d.rework_risk:.2f} blocked={d.blocked} '
         f'ver={d.active_version} ({d.latency_ms:.2f}ms){flag_str}'
     )
@@ -104,6 +105,9 @@ def build_parser() -> argparse.ArgumentParser:
     rf.add_argument('--rejected', action='store_true')
     rf.add_argument('--tests-failed', action='store_true')
     rf.add_argument('--critic-caught', action='store_true')
+    rf.add_argument('--accepted-lenses', nargs='*', choices=[l.value for l in ReviewLens], default=[])
+    rf.add_argument('--rejected-lenses', nargs='*', choices=[l.value for l in ReviewLens], default=[])
+    rf.add_argument('--missed-lenses', nargs='*', choices=[l.value for l in ReviewLens], default=[])
     rf.add_argument('--reason', default='cli_reflection')
 
     # history / rollback / status
@@ -181,6 +185,9 @@ def main(argv: list[str] | None = None) -> int:
             rework_rounds=args.rework_rounds,
             tests_passed=not args.tests_failed,
             critic_caught_defect=args.critic_caught,
+            accepted_lenses=tuple(ReviewLens(x) for x in args.accepted_lenses),
+            rejected_lenses=tuple(ReviewLens(x) for x in args.rejected_lenses),
+            missed_lenses=tuple(ReviewLens(x) for x in args.missed_lenses),
         )
         diff = engine.reflect_and_evolve([(task, outcome)], reason=args.reason)
         engine.save(args.state)

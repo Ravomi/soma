@@ -40,6 +40,19 @@ TOPOLOGIES: tuple[CollabTopology, ...] = tuple(CollabTopology)
 TOPOLOGY_TO_IDX: dict[CollabTopology, int] = {t: i for i, t in enumerate(TOPOLOGIES)}
 
 
+class ReviewLens(str, Enum):
+    """Orthogonal, context-isolated review perspectives invoked sparsely by Soma."""
+
+    MINIMALISM = 'minimalism'    # Guard against over-engineering & unnecessary scope creep
+    DESIGN_RISK = 'design_risk'  # Audit edge cases, failure modes, and architectural seams
+    CODE_FACT = 'code_fact'      # Verify code/spec consistency & real build/test coverage
+    READINESS = 'readiness'      # Check verification steps, rollback safety, and acceptance criteria
+
+
+REVIEW_LENSES: tuple[ReviewLens, ...] = tuple(ReviewLens)
+REVIEW_LENS_TO_IDX: dict[ReviewLens, int] = {lens: i for i, lens in enumerate(REVIEW_LENSES)}
+
+
 @dataclass(frozen=True)
 class TaskItem:
     """Normalized representation of an incoming project task or user request."""
@@ -81,6 +94,8 @@ class DecisionOutput:
     topology: CollabTopology
     topology_probs: dict[str, float]
     rework_risk: float          # Predicted probability of rework/rejection in [0, 1]
+    selected_lenses: tuple[ReviewLens, ...] = ()
+    lens_probs: dict[str, float] = field(default_factory=dict)
     blocked: bool = False
     constitution_flags: tuple[ConstitutionViolation, ...] = ()
     active_version: str = 'v0'
@@ -105,6 +120,9 @@ class ObjectiveOutcome:
     rework_rounds: int = 0
     tests_passed: bool = True
     critic_caught_defect: bool = False
+    accepted_lenses: tuple[ReviewLens, ...] = ()   # Lenses whose findings were adopted / caught defects
+    rejected_lenses: tuple[ReviewLens, ...] = ()   # Lenses dismissed as noisy / irrelevant by the user
+    missed_lenses: tuple[ReviewLens, ...] = ()     # Uninvoked lenses that would have caught post-hoc rework
     tokens_used: int = 0
     notes: str = ''
 

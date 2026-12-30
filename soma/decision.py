@@ -29,6 +29,8 @@ from soma.schema import (
     DecisionOutput,
     PRIORITIES,
     Priority,
+    REVIEW_LENSES,
+    ReviewLens,
     TASK_TYPES,
     TOPOLOGIES,
     TaskItem,
@@ -47,6 +49,8 @@ class SomaDecisionConfig:
     voltage_clamp: float | None = 4.0
     dt_ref_hours: float = 1.0
     use_semantic_prior: bool = True
+    lens_threshold: float = 0.5
+    max_active_lenses: int = 2
 
     def __post_init__(self) -> None:
         if self.feature_dim < self.explicit_dim:
@@ -75,7 +79,14 @@ class FastPreferenceAdapter(nn.Module):
         self.fast_priority = nn.Linear(explicit_dim, len(PRIORITIES), bias=True)
         self.fast_topology = nn.Linear(explicit_dim, len(TOPOLOGIES), bias=True)
         self.fast_rework = nn.Linear(explicit_dim, 1, bias=True)
-        for head in (self.fast_type, self.fast_priority, self.fast_topology, self.fast_rework):
+        self.fast_lenses = nn.Linear(explicit_dim, len(REVIEW_LENSES), bias=True)
+        for head in (
+            self.fast_type,
+            self.fast_priority,
+            self.fast_topology,
+            self.fast_rework,
+            self.fast_lenses,
+        ):
             nn.init.zeros_(head.weight)
             nn.init.zeros_(head.bias)
 
@@ -88,6 +99,7 @@ class FastPreferenceAdapter(nn.Module):
             self.fast_priority(explicit_x),
             self.fast_topology(explicit_x),
             self.fast_rework(explicit_x).squeeze(-1),
+            self.fast_lenses(explicit_x),
         )
 
     def param_bytes(self, element_bytes: int = 4) -> int:
@@ -128,6 +140,11 @@ def summarize_preference_shifts(
     dp = (after['fast_priority.weight'] - before['fast_priority.weight']).float()
     dt = (after['fast_topology.weight'] - before['fast_topology.weight']).float()
     dr = (after['fast_rework.weight'] - before['fast_rework.weight']).float().squeeze(0)
+    dl = (
+        (after['fast_lenses.weight'] - before['fast_lenses.weight']).float()
+        if 'fast_lenses.weight' in after and 'fast_lenses.weight' in before
+        else None
+    )
 
     for idx, name in enumerate(EXPLICIT_FEATURE_NAMES):
         if name == 'bias_one':
@@ -141,6 +158,11 @@ def summarize_preference_shifts(
         rework_shift = float(dr[idx].item())
         if abs(rework_shift) > 1e-4:
             shifts[f'rework_risk:{name}'] = round(rework_shift, 4)
+        if dl is not None:
+            for l_idx, lens in enumerate(REVIEW_LENSES):
+                l_shift = float(dl[l_idx, idx].item())
+                if abs(l_shift) > 1e-4:
+                    shifts[f'lens:{lens.value}:{name}'] = round(l_shift, 4)
 
     ordered = sorted(shifts.items(), key=lambda kv: abs(kv[1]), reverse=True)[:top_k]
     return dict(ordered)
@@ -177,12 +199,14 @@ class SomaDecisionBrain(nn.Module):
         self.priority_head = nn.Linear(self.config.width, len(PRIORITIES))
         self.topology_head = nn.Linear(self.config.width, len(TOPOLOGIES))
         self.rework_head = nn.Linear(self.config.width, 1)
+        self.lens_head = nn.Linear(self.config.width, len(REVIEW_LENSES))
 
         # Lightweight semantic linear prior (kept in slow backbone; fast adapter overrides).
         self.prior_type = nn.Linear(self.config.explicit_dim, len(TASK_TYPES), bias=True)
         self.prior_priority = nn.Linear(self.config.explicit_dim, len(PRIORITIES), bias=True)
         self.prior_topology = nn.Linear(self.config.explicit_dim, len(TOPOLOGIES), bias=True)
         self.prior_rework = nn.Linear(self.config.explicit_dim, 1, bias=True)
+        self.prior_lenses = nn.Linear(self.config.explicit_dim, len(REVIEW_LENSES), bias=True)
 
         # Fast Adapter: few-KB evolvable parameters updated by online reflection.
         self.fast_adapter = FastPreferenceAdapter(
@@ -197,7 +221,13 @@ class SomaDecisionBrain(nn.Module):
         self._init_priors(enable=self.config.use_semantic_prior)
 
     def _init_priors(self, *, enable: bool) -> None:
-        for head in (self.prior_type, self.prior_priority, self.prior_topology, self.prior_rework):
+        for head in (
+            self.prior_type,
+            self.prior_priority,
+            self.prior_topology,
+            self.prior_rework,
+            self.prior_lenses,
+        ):
             nn.init.zeros_(head.weight)
             nn.init.zeros_(head.bias)
         if not enable:
@@ -205,7 +235,13 @@ class SomaDecisionBrain(nn.Module):
         with torch.no_grad():
             # Keep untrained slow linear heads small so cold-start behavior follows
             # the clean semantic prior rather than random seed noise.
-            for head in (self.type_head, self.priority_head, self.topology_head, self.rework_head):
+            for head in (
+                self.type_head,
+                self.priority_head,
+                self.topology_head,
+                self.rework_head,
+                self.lens_head,
+            ):
                 head.weight.mul_(0.05)
                 head.bias.zero_()
 
@@ -264,6 +300,27 @@ class SomaDecisionBrain(nn.Module):
             self.prior_rework.weight[0, 20] = 0.8
             self.prior_rework.bias[0] = -1.2
 
+            # Sparse context-isolated review lens priors (default off unless risk/cue fires).
+            self.prior_lenses.bias.fill_(-1.1)
+            # 0: MINIMALISM -> refactor, multi-file, research/feature sprawl
+            self.prior_lenses.weight[0, 2] = 1.5   # kw_refactor
+            self.prior_lenses.weight[0, 20] = 1.3  # has_multi_file
+            self.prior_lenses.weight[0, 12] = 1.0  # scope_log_files
+            # 1: DESIGN_RISK -> prod, auth/data, security, research
+            self.prior_lenses.weight[1, 13] = 2.2  # touches_prod
+            self.prior_lenses.weight[1, 14] = 2.0  # touches_auth_or_data
+            self.prior_lenses.weight[1, 8] = 1.6   # kw_security
+            self.prior_lenses.weight[1, 3] = 1.3   # kw_research
+            # 2: CODE_FACT -> bugfix, perf, high recent rework
+            self.prior_lenses.weight[2, 0] = 1.6   # kw_bugfix
+            self.prior_lenses.weight[2, 9] = 1.5   # kw_perf
+            self.prior_lenses.weight[2, 18] = 1.8  # recent_rework_rate
+            # 3: READINESS -> missing_tests, test, prod, ops
+            self.prior_lenses.weight[3, 15] = 2.0  # missing_tests
+            self.prior_lenses.weight[3, 11] = 1.4  # kw_test
+            self.prior_lenses.weight[3, 13] = 1.5  # touches_prod
+            self.prior_lenses.weight[3, 4] = 1.3   # kw_ops
+
     def reset_interest_state(self) -> None:
         self._interest_state = None
 
@@ -310,7 +367,7 @@ class SomaDecisionBrain(nn.Module):
         h_core, next_state, _ = self.core(h_in, state=state, dt=dt)
         h_mod = self.fast_adapter.modulate_hidden(h_core)
 
-        d_type, d_prio, d_topo, d_rework = self.fast_adapter.head_deltas(explicit_x)
+        d_type, d_prio, d_topo, d_rework, d_lenses = self.fast_adapter.head_deltas(explicit_x)
         type_logits = self.type_head(h_mod) + self.prior_type(explicit_x) + d_type
         priority_logits = self.priority_head(h_mod) + self.prior_priority(explicit_x) + d_prio
         topology_logits = self.topology_head(h_mod) + self.prior_topology(explicit_x) + d_topo
@@ -319,12 +376,14 @@ class SomaDecisionBrain(nn.Module):
             + self.prior_rework(explicit_x).squeeze(-1)
             + d_rework
         )
+        lens_logits = self.lens_head(h_mod) + self.prior_lenses(explicit_x) + d_lenses
         return (
             {
                 'task_type_logits': type_logits,
                 'priority_logits': priority_logits,
                 'topology_logits': topology_logits,
                 'rework_logit': rework_logit,
+                'lens_logits': lens_logits,
             },
             next_state,
         )
@@ -350,6 +409,7 @@ class SomaDecisionBrain(nn.Module):
         prio_probs_t = F.softmax(outputs['priority_logits'][0, 0], dim=-1)
         topo_probs_t = F.softmax(outputs['topology_logits'][0, 0], dim=-1)
         rework_risk = float(torch.sigmoid(outputs['rework_logit'][0, 0]).item())
+        lens_probs_t = torch.sigmoid(outputs['lens_logits'][0, 0])
 
         task_type = TASK_TYPES[int(type_probs_t.argmax().item())]
         priority = PRIORITIES[int(prio_probs_t.argmax().item())]
@@ -365,6 +425,21 @@ class SomaDecisionBrain(nn.Module):
             topology = CollabTopology.CRITIC_GATED
             rationale += ';risk_escalated_to_critic'
 
+        # Sparsely select context-isolated review lenses (0 on SINGLE_FAST, up to max_active_lenses).
+        lens_scores = [(REVIEW_LENSES[i], float(lens_probs_t[i].item())) for i in range(len(REVIEW_LENSES))]
+        lens_scores.sort(key=lambda item: item[1], reverse=True)
+        selected_lenses: list[ReviewLens] = []
+        if topology != CollabTopology.SINGLE_FAST:
+            selected_lenses = [
+                lens for lens, prob in lens_scores
+                if prob >= self.config.lens_threshold
+            ][:self.config.max_active_lenses]
+            if not selected_lenses and topology in {
+                CollabTopology.CRITIC_GATED,
+                CollabTopology.PARALLEL_EXPLORE,
+            }:
+                selected_lenses = [lens_scores[0][0]]
+
         latency_ms = (time.perf_counter() - t0) * 1000.0
         decision = DecisionOutput(
             task_id=task.task_id,
@@ -376,6 +451,8 @@ class SomaDecisionBrain(nn.Module):
             topology=topology,
             topology_probs={tp.value: round(float(topo_probs_t[i]), 4) for i, tp in enumerate(TOPOLOGIES)},
             rework_risk=round(rework_risk, 4),
+            selected_lenses=tuple(selected_lenses),
+            lens_probs={REVIEW_LENSES[i].value: round(float(lens_probs_t[i]), 4) for i in range(len(REVIEW_LENSES))},
             active_version=self.active_version,
             latency_ms=round(latency_ms, 3),
             rationale=rationale,

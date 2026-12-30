@@ -1,5 +1,12 @@
 """Soma: Evolvable neural decision brain & multi-agent co-evolution framework."""
-from soma.arena import ArenaRunResult, CriticVerdict, SomaArena, WorkerDraft
+from soma.arena import (
+    ArenaRunResult,
+    CriticVerdict,
+    IsolatedReviewPacket,
+    LensFinding,
+    SomaArena,
+    WorkerDraft,
+)
 from soma.constitution import DEFAULT_HARD_RULES, HardConstitution, HardRule
 from soma.core import CoreSpikingBlock, MultiAgentSoma, SomaCore, SomaCoreConfig, Spike
 from soma.decision import FastPreferenceAdapter, SomaDecisionBrain, SomaDecisionConfig
@@ -12,6 +19,7 @@ from soma.schema import (
     EvolutionDiff,
     ObjectiveOutcome,
     Priority,
+    ReviewLens,
     TaskItem,
     TaskType,
 )
@@ -31,10 +39,13 @@ __all__ = [
     'FastPreferenceAdapter',
     'HardConstitution',
     'HardRule',
+    'IsolatedReviewPacket',
+    'LensFinding',
     'MultiAgentSoma',
     'ObjectiveOutcome',
     'Priority',
     'ReflectionSample',
+    'ReviewLens',
     'SomaArena',
     'SomaCore',
     'SomaCoreConfig',

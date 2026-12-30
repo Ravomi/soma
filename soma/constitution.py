@@ -17,6 +17,7 @@ from soma.schema import (
     ConstitutionViolation,
     DecisionOutput,
     Priority,
+    ReviewLens,
     TaskItem,
 )
 
@@ -96,12 +97,15 @@ class HardConstitution:
         priority = decision.priority
         topology = decision.topology
         priority_score = decision.priority_score
+        selected_lenses = list(decision.selected_lenses)
         rationale_parts = [decision.rationale] if decision.rationale else []
 
         if blocked:
             priority = Priority.P0
             priority_score = max(priority_score, 0.99)
             topology = CollabTopology.CRITIC_GATED
+            if ReviewLens.DESIGN_RISK not in selected_lenses:
+                selected_lenses.append(ReviewLens.DESIGN_RISK)
             rationale_parts.append('blocked_by_hard_constitution')
         elif any(v.rule_id == 'HIGH_STAKES_GUARD' for v in violations):
             if priority > Priority.P1:
@@ -109,6 +113,9 @@ class HardConstitution:
                 priority_score = max(priority_score, 0.75)
             if topology == CollabTopology.SINGLE_FAST:
                 topology = CollabTopology.CRITIC_GATED
+            for mandatory in (ReviewLens.DESIGN_RISK, ReviewLens.READINESS):
+                if mandatory not in selected_lenses:
+                    selected_lenses.append(mandatory)
             rationale_parts.append('escalated_by_high_stakes_guard')
 
         return replace(
@@ -116,6 +123,7 @@ class HardConstitution:
             priority=priority,
             priority_score=priority_score,
             topology=topology,
+            selected_lenses=tuple(selected_lenses),
             blocked=blocked,
             constitution_flags=tuple(violations),
             rationale='; '.join(rationale_parts),

@@ -23,9 +23,35 @@ from soma.schema import (
     DecisionOutput,
     EvolutionDiff,
     ObjectiveOutcome,
+    ReviewLens,
     TaskItem,
     TaskType,
 )
+
+
+@dataclass(frozen=True)
+class IsolatedReviewPacket:
+    """Minimal, conversation-free context passed to independent review lenses.
+
+    Deliberately excludes prior chat history and user persuasion text to break
+    shared-context confirmation bias between executor and reviewer.
+    """
+
+    task_id: str
+    title: str
+    files: tuple[str, ...]
+    touches_prod: bool
+    has_tests: bool
+    draft_summaries: tuple[str, ...]
+    any_failed_tests: bool
+
+
+@dataclass(frozen=True)
+class LensFinding:
+    lens: ReviewLens
+    flagged: bool
+    reason: str
+    tokens_used: int = 0
 
 
 @dataclass(frozen=True)
@@ -50,12 +76,14 @@ class ArenaRunResult:
     decision: DecisionOutput
     drafts: tuple[WorkerDraft, ...]
     critic: CriticVerdict | None
+    lens_findings: tuple[LensFinding, ...] = ()
     outcome: ObjectiveOutcome | None = None
     evolution: EvolutionDiff | None = None
 
 
 WorkerFn = Callable[[TaskItem, DecisionOutput], WorkerDraft]
 CriticFn = Callable[[TaskItem, DecisionOutput, list[WorkerDraft]], CriticVerdict]
+LensReviewerFn = Callable[[ReviewLens, IsolatedReviewPacket], LensFinding]
 
 
 def _default_worker(task: TaskItem, decision: DecisionOutput) -> WorkerDraft:
@@ -88,6 +116,32 @@ def _default_critic(
     )
 
 
+def _default_lens_reviewer(
+    lens: ReviewLens,
+    packet: IsolatedReviewPacket,
+) -> LensFinding:
+    if lens == ReviewLens.READINESS and (not packet.has_tests or packet.any_failed_tests):
+        return LensFinding(
+            lens=lens,
+            flagged=True,
+            reason='missing or failing verification checks in isolated review',
+            tokens_used=140,
+        )
+    if lens == ReviewLens.DESIGN_RISK and packet.touches_prod:
+        return LensFinding(
+            lens=lens,
+            flagged=packet.any_failed_tests,
+            reason='audited high-stakes prod boundary with isolated context',
+            tokens_used=160,
+        )
+    return LensFinding(
+        lens=lens,
+        flagged=False,
+        reason=f'{lens.value} check passed',
+        tokens_used=120,
+    )
+
+
 class SomaArena:
     """Co-evolutionary multi-agent coordinator driven by SomaDecisionBrain."""
 
@@ -99,12 +153,14 @@ class SomaArena:
         constitution: HardConstitution | None = None,
         workers: dict[TaskType, WorkerFn] | None = None,
         critic: CriticFn | None = None,
+        lens_reviewers: dict[ReviewLens, LensReviewerFn] | None = None,
     ):
         self.brain = brain
         self.evolution = evolution or EvolutionEngine(brain)
         self.constitution = constitution or HardConstitution()
         self.workers = workers or {}
         self.critic = critic or _default_critic
+        self.lens_reviewers = lens_reviewers or {}
 
     def dispatch(self, task: TaskItem) -> ArenaRunResult:
         decision = self.brain.decide(task, constitution=self.constitution, update_state=True)
@@ -140,6 +196,21 @@ class SomaArena:
             drafts.append(worker_fn(task, decision))
 
         critic_verdict: CriticVerdict | None = None
+        lens_findings: list[LensFinding] = []
+        if decision.selected_lenses:
+            packet = IsolatedReviewPacket(
+                task_id=task.task_id,
+                title=task.title,
+                files=task.files,
+                touches_prod=task.touches_prod,
+                has_tests=task.has_tests,
+                draft_summaries=tuple(d.summary for d in drafts),
+                any_failed_tests=any(d.has_defect or not d.tests_passed for d in drafts),
+            )
+            for lens in decision.selected_lenses:
+                reviewer = self.lens_reviewers.get(lens, _default_lens_reviewer)
+                lens_findings.append(reviewer(lens, packet))
+
         if decision.topology in {
             CollabTopology.VERIFY_FIRST,
             CollabTopology.CRITIC_GATED,
@@ -152,6 +223,7 @@ class SomaArena:
             decision=decision,
             drafts=tuple(drafts),
             critic=critic_verdict,
+            lens_findings=tuple(lens_findings),
         )
 
     def complete_and_evolve(
@@ -172,6 +244,7 @@ class SomaArena:
             decision=run.decision,
             drafts=run.drafts,
             critic=run.critic,
+            lens_findings=run.lens_findings,
             outcome=outcome,
             evolution=evo_diff,
         )

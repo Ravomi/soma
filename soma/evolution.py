@@ -24,6 +24,9 @@ from soma.schema import (
     EvolutionDiff,
     ObjectiveOutcome,
     Priority,
+    REVIEW_LENSES,
+    REVIEW_LENS_TO_IDX,
+    ReviewLens,
     TASK_TYPE_TO_IDX,
     TOPOLOGY_TO_IDX,
     TaskItem,
@@ -40,6 +43,7 @@ class ReflectionSample:
     target_priority: Priority | None
     target_topology: CollabTopology | None
     rework_label: float  # 1.0 if rework/interrupt/test-failure occurred else 0.0
+    lens_targets: dict[ReviewLens, float] = field(default_factory=dict)
     sample_weight: float = 1.0
     is_anchor: bool = False
 
@@ -67,12 +71,21 @@ def attribute_outcome(
     elif outcome.had_rework:
         weight = 1.4
 
+    lens_targets: dict[ReviewLens, float] = {}
+    for lens in outcome.rejected_lenses:
+        lens_targets[lens] = 0.0
+    for lens in outcome.accepted_lenses:
+        lens_targets[lens] = 1.0
+    for lens in outcome.missed_lenses:
+        lens_targets[lens] = 1.0
+
     return ReflectionSample(
         task=task,
         target_type=outcome.actual_task_type,
         target_priority=outcome.actual_priority,
         target_topology=target_topology,
         rework_label=1.0 if outcome.had_rework else 0.0,
+        lens_targets=lens_targets,
         sample_weight=weight,
         is_anchor=is_anchor,
     )
@@ -146,6 +159,7 @@ def evaluate_shadow_set(
     prio_hits = prio_total = 0
     topo_hits = topo_total = 0
     type_hits = type_total = 0
+    lens_hits = lens_total = 0
     brier_sum = 0.0
     pred_scores: list[float] = []
     true_prios: list[Priority] = []
@@ -177,6 +191,13 @@ def evaluate_shadow_set(
 
             pred_rework = float(torch.sigmoid(out['rework_logit'][0, 0]).item())
             brier_sum += (pred_rework - s.rework_label) ** 2
+
+            if s.lens_targets:
+                lens_probs = torch.sigmoid(out['lens_logits'][0, 0])
+                for lens, target_val in s.lens_targets.items():
+                    pred_on = float(lens_probs[REVIEW_LENS_TO_IDX[lens]].item()) >= 0.5
+                    lens_hits += int(pred_on == (target_val >= 0.5))
+                    lens_total += 1
     finally:
         brain.set_interest_state(saved_state)
 
@@ -184,13 +205,22 @@ def evaluate_shadow_set(
     ndcg = _priority_ndcg(pred_scores, true_prios) if true_prios else 1.0
     topo_acc = topo_hits / topo_total if topo_total else 1.0
     type_acc = type_hits / type_total if type_total else 1.0
+    lens_acc = lens_hits / lens_total if lens_total else 1.0
     brier = brier_sum / len(samples)
-    composite = 0.35 * prio_acc + 0.25 * ndcg + 0.20 * topo_acc + 0.10 * type_acc + 0.10 * (1.0 - brier)
+    composite = (
+        0.30 * prio_acc
+        + 0.25 * ndcg
+        + 0.15 * topo_acc
+        + 0.10 * type_acc
+        + 0.10 * lens_acc
+        + 0.10 * (1.0 - brier)
+    )
     return {
         'priority_acc': round(prio_acc, 4),
         'ndcg': round(ndcg, 4),
         'topology_acc': round(topo_acc, 4),
         'type_acc': round(type_acc, 4),
+        'lens_acc': round(lens_acc, 4),
         'rework_brier': round(brier, 4),
         'composite': round(composite, 4),
     }
@@ -223,6 +253,15 @@ def _sample_loss(
         item_loss = item_loss + 0.8 * F.binary_cross_entropy_with_logits(
             outputs['rework_logit'][i, 0], rework_t
         )
+        if s.lens_targets:
+            lens_loss = torch.zeros((), dtype=torch.float32, device=device)
+            for lens, target_val in s.lens_targets.items():
+                l_idx = REVIEW_LENS_TO_IDX[lens]
+                tgt = torch.tensor(target_val, dtype=torch.float32, device=device)
+                lens_loss = lens_loss + F.binary_cross_entropy_with_logits(
+                    outputs['lens_logits'][i, 0, l_idx], tgt
+                )
+            item_loss = item_loss + 1.0 * (lens_loss / len(s.lens_targets))
         total_loss = total_loss + w * item_loss
         denom += w
     return total_loss / max(denom, 1e-6)
