@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import subprocess
 import sys
 import unittest
@@ -61,7 +62,7 @@ class TestCueRetention(unittest.TestCase):
             [
                 sys.executable,
                 '-B',
-                'benchmark_cue_retention.py',
+                str(Path(__file__).resolve().parent.parent / 'benchmarks' / 'benchmark_cue_retention.py'),
                 '--seeds',
                 '42',
                 '--smoke',

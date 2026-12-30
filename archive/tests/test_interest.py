@@ -90,7 +90,7 @@ class TestBenchmarkInterest(unittest.TestCase):
             self.assertLessEqual(diff, abs(n_params - soma_params))
 
     def test_cli_smoke_outputs_valid_jsonl(self):
-        script = Path(__file__).resolve().parent.parent / 'benchmark_interest.py'
+        script = Path(__file__).resolve().parent.parent / 'benchmarks' / 'benchmark_interest.py'
         with tempfile.TemporaryDirectory() as tmpdir:
             out_path = Path(tmpdir) / 'interest_smoke.jsonl'
             cmd = [

@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import subprocess
 import sys
 import unittest
@@ -48,7 +49,7 @@ class TestTopKRead(unittest.TestCase):
             [
                 sys.executable,
                 '-B',
-                'benchmark_topk_read.py',
+                str(Path(__file__).resolve().parent.parent / 'benchmarks' / 'benchmark_topk_read.py'),
                 '--seeds',
                 '42',
                 '--ks',

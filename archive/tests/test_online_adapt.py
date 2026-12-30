@@ -81,7 +81,7 @@ class TestOnlineAdapt(unittest.TestCase):
         self.assertGreaterEqual(2 * 2 * w * 2, 2 * 2 * 32 * 2 + 2 * 32 * 2)
 
     def test_cli_smoke(self):
-        script = Path(__file__).resolve().parent.parent / 'benchmark_online_adapt.py'
+        script = Path(__file__).resolve().parent.parent / 'benchmarks' / 'benchmark_online_adapt.py'
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / 'online.jsonl'
             cmd = [

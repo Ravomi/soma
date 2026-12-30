@@ -66,7 +66,7 @@ class TestSurpriseVsUseful(unittest.TestCase):
         self.assertGreater((base_logits - masked_logits).abs().max().item(), 0.0)
 
     def test_cli_smoke_outputs_valid_jsonl(self):
-        script = Path(__file__).resolve().parent.parent / 'benchmark_surprise_vs_useful.py'
+        script = Path(__file__).resolve().parent.parent / 'benchmarks' / 'benchmark_surprise_vs_useful.py'
         cmd = [
             sys.executable,
             '-B',

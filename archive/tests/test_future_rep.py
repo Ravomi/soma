@@ -56,7 +56,7 @@ class TestFutureRepBenchmark(unittest.TestCase):
             self.assertGreater((z_a - z_b).abs().max().item(), 0.0)
 
     def test_cli_smoke_outputs_valid_jsonl(self):
-        script = Path(__file__).resolve().parent.parent / 'benchmark_future_rep.py'
+        script = Path(__file__).resolve().parent.parent / 'benchmarks' / 'benchmark_future_rep.py'
         cmd = [
             sys.executable,
             '-B',

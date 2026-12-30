@@ -22,8 +22,9 @@ Python 3.12 ｜ PyTorch ｜ CPU / Apple Silicon / CUDA
 | --- | --- |
 | 阶跃函数与脉冲时间循环 | [model/model_soma.py](model/model_soma.py) |
 | 无词表常驻核心与多智能体总线 | [docs/soma_core_architecture.md](docs/soma_core_architecture.md) |
+| 全双工运行时与实时多模态桥接 | [model/duplex_runtime.py](model/duplex_runtime.py) / [app/main.py](app/main.py) |
 | RV1106 真机基准与并发实测 | [docs/rv1106.md](docs/rv1106.md) |
-| 已有探索实验完整日志（Ⅰ–XIII） | [docs/experiment_log.md](docs/experiment_log.md) |
+| 已有探索实验完整日志（Ⅰ–XIII）与归档脚本 | [docs/experiment_log.md](docs/experiment_log.md) / [archive/README.md](archive/README.md) |
 | 逐 token 推理与整段前向一致性 | [tests/test_soma.py](tests/test_soma.py) |
 
 > 当前为**研究与工程原型，不包含已训练权重**。仓库附带的 4 条预训练文本和 2 条对话仅用于验证训练与推理流程，不代表通用语言能力。
@@ -47,13 +48,17 @@ uv pip install -r requirements.txt --torch-backend cpu
 # macOS Apple Silicon：uv pip install -r requirements.txt
 # NVIDIA GPU：uv pip install -r requirements.txt --torch-backend auto
 
+# 运行主线核心单元测试（模型、C99/RV1106 边界、全双工运行时与桥接）
 python -m unittest discover -s tests -v
+
+# 如需复核已归档的早期 SNN 诊断单测：
+# PYTHONPATH=.:archive/benchmarks python -m unittest discover -s archive/tests -v
 ```
 
-运行单个多架构对比基准，复现 [docs/calibration26.md](docs/calibration26.md) 中种子 `42` 的主干基准（距离 4 单题/成对：`88.67 / 77.54`，距离 64：`49.80 / 3.32`）：
+如需复现 [docs/calibration26.md](docs/calibration26.md) 中种子 `42` 的历史多架构对照基准（距离 4 单题/成对：`88.67 / 77.54`，距离 64：`49.80 / 3.32`）：
 
 ```bash
-python -B benchmark_silent.py --modes binary --seeds 42 --ages 4 64
+PYTHONPATH=.:archive/benchmarks python -B archive/benchmarks/benchmark_silent.py --modes binary --seeds 42 --ages 4 64
 ```
 
 <details>
@@ -118,29 +123,18 @@ spikes = self.communicate(drive, fired)
 
 ```text
 soma/
+├── app/                   # 全双工运行时 CLI 与多模态桥接（MOSS-Live / MOSS-VL / SiliconFlow）
 ├── model/                 # 核心模型 (model_soma.py)、无词表核心 (model_soma_core.py)、
-│                          #   前缀缓存与关联/事件记忆原型、tokenizer.json
+│                          #   全双工运行时 (duplex_runtime.py)、前缀缓存与记忆原型、tokenizer.json
 ├── dataset/               # lm_dataset.py、示例 pretrain.jsonl / sft.jsonl
 ├── trainer/               # train.py（预训练与助手掩码微调）
 ├── eval_llm.py            # 流式生成入口
+├── export_soma_c.py       # 无词表 SomaCore 导出为 C99 头文件
+├── tools/rv1106/          # RV1106 真机测试、RKNN 转换和视觉并发基准（默认依赖相邻 ../RV1106/ SDK）
 ├── docs/                  # experiment_log.md、calibration26.md、gate33.md、
 │                          #   soma_core_architecture.md、rv1106.md
-├── export_soma_c.py       # 无词表 SomaCore 导出为 C99 头文件
-├── tools/rv1106/          # RV1106 真机测试、RKNN 转换和视觉并发基准
-├── tests/                 # 单元测试
-└── benchmark_*.py         # 基准与诊断脚本：
-    # 主线：benchmark_silent.py (#38/#41/#43)、benchmark_probe.py (#25)、
-    #       benchmark_calibration.py (#26/#27)、benchmark_credit.py、benchmark_stream.py
-    # 早期与机制诊断：benchmark.py、benchmark_prefix.py (#2)、benchmark_memory.py (#1)、
-    #       benchmark_binding.py (#3)、benchmark_entities.py (#4)、benchmark_text.py (#4)、
-    #       benchmark_overwrite.py (#5/#6)、benchmark_books.py (#7)、benchmark_fusion.py (#8)、
-    #       benchmark_streaming_memory.py (#9)、benchmark_mention.py (#10)、benchmark_dt_decay.py (#12)、
-    #       benchmark_cue_retention.py (#13)、benchmark_compositional.py (#14)、
-    #       benchmark_paraphrase_query.py (#15)、benchmark_local_buffer.py (#16)、
-    #       benchmark_eviction.py (#17)、benchmark_specialization.py (#18)、
-    #       benchmark_topk_read.py (#22)、benchmark_future_rep.py (#23)、
-    #       benchmark_surprise_vs_useful.py (#24)、benchmark_interest.py (#31)、
-    #       benchmark_single_key.py (#33)、benchmark_core_decay.py、benchmark_multiagent.py
+├── tests/                 # 主线单元测试（模型、C99/RV1106 导出边界、全双工运行时与桥接）
+└── archive/               # 历史 SNN 记忆与机制诊断脚本（benchmarks/）及对应单测（tests/）
 ```
 
 <a id="findings"></a>
@@ -162,11 +156,11 @@ soma/
 
 # 📌 当前方向
 
-项目当前聚焦工程实现与端侧验证，不再预设论文目标。具体任务通过 GitHub Issues 管理：
+早期纯脉冲语言模型与固定状态记忆诊断实验已完整收口并归档至 [archive/](archive/README.md)。项目当前聚焦**端侧硬件实测与全双工实时系统原型**，后续研究方向将在收敛主命题后继续以 GitHub Issues 驱动：
 
-- **RV1106 部署**：对比 Cortex-A7 标量、NEON、RKNN 三种输入投影，并测试 YOLOv5s 与 50 Hz SomaCore 并发。见 [真机记录与复现命令](docs/rv1106.md) 和 [核心架构](docs/soma_core_architecture.md)。
-- **多智能体与在线适应**：[#34](https://github.com/Ravomi/soma/issues/34)（门控脉冲总线）、[#35](https://github.com/Ravomi/soma/issues/35)（端侧免 BPTT 在线协同适应）。
-- **基础工程与独立诊断**：[#37](https://github.com/Ravomi/soma/issues/37)（训练器有效 token 发放率掩码、验证集 PPL、断点续训）、[#33](https://github.com/Ravomi/soma/issues/33)（单键覆盖诊断复核）。
+- **RV1106 端侧底座**：对比 Cortex-A7 标量、NEON、RKNN 三种输入投影，并验证 YOLOv5s 与 50 Hz `SomaCore` 并发。见 [真机记录与复现命令](docs/rv1106.md) 和 [核心架构](docs/soma_core_architecture.md)（交叉编译工具链默认位于相邻仓库 `../RV1106/`）。
+- **全双工运行时与端云桥接（`#68`）**：本地实时状态与动作原语调度（[model/duplex_runtime.py](model/duplex_runtime.py)）以及实时多模态大模型桥接（[app/](app/main.py)）。
+- **历史机制诊断与基础工程**：早期多智能体与免 BPTT 在线适应原型已归档至 `archive/benchmarks/`，基础训练器改进见 [#37](https://github.com/Ravomi/soma/issues/37)。
 
 <a id="data"></a>
 

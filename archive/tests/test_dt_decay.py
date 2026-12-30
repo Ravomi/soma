@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import subprocess
 import sys
 import unittest
@@ -62,7 +63,7 @@ class TestDtDecay(unittest.TestCase):
             [
                 sys.executable,
                 '-B',
-                'benchmark_dt_decay.py',
+                str(Path(__file__).resolve().parent.parent / 'benchmarks' / 'benchmark_dt_decay.py'),
                 '--seeds',
                 '42',
                 '--smoke',

@@ -67,7 +67,7 @@ class TestBenchmarkCoreDecay(unittest.TestCase):
             self.assertIsNotNone(model.embedding.weight.grad)
 
     def test_cli_smoke_outputs_valid_jsonl(self):
-        script = Path(__file__).resolve().parent.parent / 'benchmark_core_decay.py'
+        script = Path(__file__).resolve().parent.parent / 'benchmarks' / 'benchmark_core_decay.py'
         with tempfile.TemporaryDirectory() as tmpdir:
             out_path = Path(tmpdir) / 'smoke.jsonl'
             cmd = [

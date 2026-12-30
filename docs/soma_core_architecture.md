@@ -42,7 +42,7 @@
 
 ## 实测：单键无干扰写入 / 保持 / 读出诊断（`wayacuda` GPU 0）
 
-按 `confirm28` 结论（保留静态二值，先从单键无干扰定位写入/保持/读出），使用 [benchmark_single_key.py](../benchmark_single_key.py) 在 `wayacuda` GPU 0（`width=48, layers=2, steps=300, batch=64, eval_count=512, seeds=42/44/45, voltage_clamp=4.0, hard_sigmoid=False`）运行：
+按 `confirm28` 结论（保留静态二值，先从单键无干扰定位写入/保持/读出），使用 [benchmark_single_key.py](../archive/benchmarks/benchmark_single_key.py) 在 `wayacuda` GPU 0（`width=48, layers=2, steps=300, batch=64, eval_count=512, seeds=42/44/45, voltage_clamp=4.0, hard_sigmoid=False`）运行：
 
 - **纯保持（`overwrite=False`，距离 `1/4/8/16/32/64`）**：
   - `static`（`14,352` 参数）和 `dynamic`（`18,960` 参数）在全部 3 个种子、全部 6 个距离上：**主干准确率 `100.0%`、第 0 层膜电位探针 `100.0%`、`readout_gap = 0.0`**。

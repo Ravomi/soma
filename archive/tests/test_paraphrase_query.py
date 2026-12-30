@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import subprocess
 import sys
 import unittest
@@ -86,7 +87,7 @@ class TestParaphraseQuery(unittest.TestCase):
             [
                 sys.executable,
                 '-B',
-                'benchmark_paraphrase_query.py',
+                str(Path(__file__).resolve().parent.parent / 'benchmarks' / 'benchmark_paraphrase_query.py'),
                 '--seeds',
                 '42',
                 '--smoke',

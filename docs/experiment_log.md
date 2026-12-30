@@ -1,4 +1,4 @@
-> 本文档是从原 [README](../README.md) 迁出的按时间顺序实验记录（第 Ⅰ–XIII 节），正文与数值保留原样，仅修正了相对路径链接。
+> 本文档是从原 [README](../README.md) 迁出的按时间顺序实验记录（第 Ⅰ–XIII 节），正文与数值保留原样，仅修正了相对路径链接。文中的早期 `benchmark*.py` 脚本现已统一归档至 `archive/benchmarks/`，复现时请在仓库根目录使用 `PYTHONPATH=.:archive/benchmarks python archive/benchmarks/<script>.py`。
 
 # 📌 实验记录
 
@@ -12,7 +12,7 @@ Micro，FP32，batch 8，序列长度 128，随机 token。每步包含前向、
 | Apple M4 | CPU，4 线程 | 17,446 / 17,837 |
 | Apple M4 | MPS | 13,718 / 12,792 |
 
-用 [benchmark.py](../benchmark.py) 复测：
+用 [benchmark.py](../archive/benchmarks/benchmark.py) 复测：
 
 ```bash
 python benchmark.py --device cpu --threads 4

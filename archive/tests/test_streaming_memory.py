@@ -81,7 +81,7 @@ class TestStreamingEventMemory(unittest.TestCase):
             self.assertTrue(torch.equal(reset_state[i], fresh_state[i]))
 
     def test_cli_smoke_outputs_valid_jsonl(self):
-        script = Path(__file__).resolve().parent.parent / 'benchmark_streaming_memory.py'
+        script = Path(__file__).resolve().parent.parent / 'benchmarks' / 'benchmark_streaming_memory.py'
         cmd = [
             sys.executable,
             '-B',

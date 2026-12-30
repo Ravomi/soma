@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import subprocess
 import sys
 import unittest
@@ -60,7 +61,15 @@ class TestEviction(unittest.TestCase):
 
     def test_cli_smoke(self):
         res = subprocess.run(
-            [sys.executable, '-B', 'benchmark_eviction.py', '--seeds', '42', '--steps', '200'],
+            [
+                sys.executable,
+                '-B',
+                str(Path(__file__).resolve().parent.parent / 'benchmarks' / 'benchmark_eviction.py'),
+                '--seeds',
+                '42',
+                '--steps',
+                '200',
+            ],
             capture_output=True,
             text=True,
             check=True,

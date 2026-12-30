@@ -27,7 +27,7 @@ case "$width" in
   *) echo "Usage: $0 {64|128|256|512} [steps] or $0 vision [side]" >&2; exit 2 ;;
 esac
 dir="$d/$folder"
-cc=${CC_RV1106:-../../RV1106/sdk/luckfox-pico/tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc}
+cc=${CC_RV1106:-../RV1106/sdk/luckfox-pico/tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc}
 "$cc" -std=c99 -O3 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -s \
   -Wall -Wextra -Werror -I"$header" -isystem "$d" "tools/rv1106/$source" -L"$d" -lrknnmrt -lm -lrt -lpthread -o "$dir/bench"
 result=$(mktemp "$dir/results.XXXXXX")
