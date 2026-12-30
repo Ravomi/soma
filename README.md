@@ -146,10 +146,10 @@ PYTHONPATH=. python -B benchmarks/bench_rule_internalization.py --seeds 42 43 44
 
 ## 三波次推进路线图（GitHub Issues）
 
-所有后续优化以 [GitHub Issues](https://github.com/Ravomi/soma/issues) 驱动，按三波次收敛至北极星目标：
+完整研究方向、北极星指标与全量进度统一由主路线图总单 **[#96](https://github.com/Ravomi/soma/issues/96)** 追踪，所有优化按三波次收敛：
 
-- **Wave 1 · 架构与安全底座加固（本地快速收口）**
-  - 安全持久化去除 pickle 反序列化（[#88](https://github.com/Ravomi/soma/issues/88)）、连续时间兴趣态持久化（[#91](https://github.com/Ravomi/soma/issues/91)）、硬红线语法解析防绕过（[#87](https://github.com/Ravomi/soma/issues/87)）
+- **Wave 1 · 架构与安全底座加固（本地纯 CPU 优先收口）**
+  - 安全持久化去除 pickle 反序列化（[#88](https://github.com/Ravomi/soma/issues/88)）、连续时间兴趣态持久化（[#91](https://github.com/Ravomi/soma/issues/91)）、硬红线语法解析防绕过（[#87](https://github.com/Ravomi/soma/issues/87)）、真实开源 GitHub Issues 语料采集与按仓隔离切分（[#95](https://github.com/Ravomi/soma/issues/95)）
   - 序数/成对排序损失（[#83](https://github.com/Ravomi/soma/issues/83)）、DAG 依赖优先级传播（[#86](https://github.com/Ravomi/soma/issues/86)）、最小只读证据包与早停分级（[#73](https://github.com/Ravomi/soma/issues/73)）、AsyncIO 真并发调度（[#89](https://github.com/Ravomi/soma/issues/89)）
 - **Wave 2 · 真实大模型与代码仓实证（依托 `wayacuda` 4× RTX 4090）**
   - 真实大模型 10→300 条规则膨胀退化曲线实测（[#92](https://github.com/Ravomi/soma/issues/92)）、稀疏隔离评审 vs 全量评审 vs 共享群聊对比（[#78](https://github.com/Ravomi/soma/issues/78)）
