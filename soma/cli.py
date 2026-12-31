@@ -19,14 +19,14 @@ from typing import Any
 
 from soma.constitution import HardConstitution
 from soma.decision import SomaDecisionBrain
-from soma.evolution import EvolutionEngine
+from soma.evolution import EvolutionEngine, checkpoint_exists, resolve_checkpoint_paths
 from soma.schema import CollabTopology, ObjectiveOutcome, Priority, ReviewLens, TaskItem, TaskType
 
 DEFAULT_STATE_PATH = Path('.soma/brain.pt')
 
 
 def _load_or_init(state_path: Path) -> EvolutionEngine:
-    if state_path.exists():
+    if checkpoint_exists(state_path) or state_path.exists():
         return EvolutionEngine.load(state_path)
     return EvolutionEngine(SomaDecisionBrain())
 

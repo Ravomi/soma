@@ -7,7 +7,10 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass, field
+import hashlib
+import json
 import math
+import os
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +34,11 @@ from soma.schema import (
     TOPOLOGY_TO_IDX,
     TaskItem,
     TaskType,
+    task_item_from_dict,
+    task_item_to_dict,
 )
+
+PERSISTENCE_FORMAT_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -46,6 +53,84 @@ class ReflectionSample:
     lens_targets: dict[ReviewLens, float] = field(default_factory=dict)
     sample_weight: float = 1.0
     is_anchor: bool = False
+
+
+def reflection_sample_to_dict(sample: ReflectionSample) -> dict[str, Any]:
+    """Serialize a ``ReflectionSample`` into a pure JSON-compatible dictionary."""
+    return {
+        'task': task_item_to_dict(sample.task),
+        'target_type': sample.target_type.value if sample.target_type is not None else None,
+        'target_priority': (
+            sample.target_priority.name if sample.target_priority is not None else None
+        ),
+        'target_topology': (
+            sample.target_topology.value if sample.target_topology is not None else None
+        ),
+        'rework_label': float(sample.rework_label),
+        'lens_targets': {
+            lens.value: float(val) for lens, val in sample.lens_targets.items()
+        },
+        'sample_weight': float(sample.sample_weight),
+        'is_anchor': bool(sample.is_anchor),
+    }
+
+
+def reflection_sample_from_dict(data: dict[str, Any]) -> ReflectionSample:
+    """Deserialize a ``ReflectionSample`` from a JSON-compatible dictionary."""
+    raw_prio = data.get('target_priority')
+    if raw_prio is None:
+        target_priority = None
+    elif isinstance(raw_prio, str):
+        target_priority = Priority[raw_prio]
+    else:
+        target_priority = Priority(int(raw_prio))
+
+    raw_type = data.get('target_type')
+    raw_topo = data.get('target_topology')
+    raw_lenses = data.get('lens_targets', {})
+    return ReflectionSample(
+        task=task_item_from_dict(data['task']),
+        target_type=TaskType(raw_type) if raw_type is not None else None,
+        target_priority=target_priority,
+        target_topology=CollabTopology(raw_topo) if raw_topo is not None else None,
+        rework_label=float(data['rework_label']),
+        lens_targets={ReviewLens(k): float(v) for k, v in raw_lenses.items()},
+        sample_weight=float(data.get('sample_weight', 1.0)),
+        is_anchor=bool(data.get('is_anchor', False)),
+    )
+
+
+def resolve_checkpoint_paths(path: str | Path) -> tuple[Path, Path]:
+    """Resolve logical checkpoint path into ``(<stem>.weights.pt, <stem>.meta.json)``."""
+    p = Path(path)
+    name = p.name
+    if name.endswith('.weights.pt'):
+        stem = p.with_name(name[:-len('.weights.pt')])
+    elif name.endswith('.meta.json'):
+        stem = p.with_name(name[:-len('.meta.json')])
+    elif p.suffix in {'.pt', '.pth', '.json'}:
+        stem = p.with_suffix('')
+    else:
+        stem = p
+    weights_path = stem.with_name(f'{stem.name}.weights.pt')
+    meta_path = stem.with_name(f'{stem.name}.meta.json')
+    return weights_path, meta_path
+
+
+def checkpoint_exists(path: str | Path) -> bool:
+    """Return True when both Format v2 persistence files exist on disk."""
+    weights_path, meta_path = resolve_checkpoint_paths(path)
+    return weights_path.exists() and meta_path.exists()
+
+
+def _adapter_state_sha256(state: dict[str, torch.Tensor]) -> str:
+    h = hashlib.sha256()
+    for k, v in sorted(state.items()):
+        if not isinstance(v, torch.Tensor):
+            raise TypeError(f'Expected torch.Tensor for adapter key {k!r}, got {type(v).__name__}')
+        h.update(k.encode('utf-8'))
+        h.update(v.detach().cpu().contiguous().numpy().tobytes())
+    return h.hexdigest()[:16]
 
 
 def attribute_outcome(
@@ -292,6 +377,8 @@ class EvolutionEngine:
             )
         ]
         self._version_counter = 0
+        self.sessions: dict[str, list[tuple[torch.Tensor, torch.Tensor]]] = {}
+        self.sessions_meta: dict[str, dict[str, Any]] = {}
         self.brain.active_version = 'v0'
 
     def add_anchor(self, task: TaskItem, outcome: ObjectiveOutcome) -> None:
@@ -477,43 +564,151 @@ class EvolutionEngine:
             'metrics_to': b.shadow_metrics,
         }
 
-    def save(self, path: str | Path) -> None:
-        out = Path(path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            'config': self.brain.config.__dict__,
-            'brain_state': self.brain.state_dict(),
+    def save(self, path: str | Path) -> tuple[Path, Path]:
+        """Persist pure tensors and UTF-8 JSON metadata into Format v2 dual files."""
+        weights_path, meta_path = resolve_checkpoint_paths(path)
+        weights_path.parent.mkdir(parents=True, exist_ok=True)
+
+        weights_payload: dict[str, Any] = {
+            'brain_state': {
+                k: v.detach().cpu().clone()
+                for k, v in self.brain.state_dict().items()
+            },
+            'versions': {
+                r.version: {
+                    k: v.detach().cpu().clone()
+                    for k, v in r.adapter_state.items()
+                }
+                for r in self.versions
+            },
+            'sessions': {
+                sid: [
+                    (v.detach().cpu().clone(), s.detach().cpu().clone())
+                    for v, s in state_pairs
+                ]
+                for sid, state_pairs in self.sessions.items()
+            },
+        }
+
+        meta_payload: dict[str, Any] = {
+            'format_version': PERSISTENCE_FORMAT_VERSION,
+            'config': dict(self.brain.config.__dict__),
+            'evolution_config': dict(self.config.__dict__),
             'active_version': self.brain.active_version,
-            'version_counter': self._version_counter,
+            'version_counter': int(self._version_counter),
             'versions': [
                 {
                     'version': r.version,
                     'parent_version': r.parent_version,
                     'reason': r.reason,
-                    'adapter_state': r.adapter_state,
-                    'shadow_metrics': r.shadow_metrics,
-                    'preference_shifts': r.preference_shifts,
-                    'weight_delta_l2': r.weight_delta_l2,
+                    'shadow_metrics': dict(r.shadow_metrics),
+                    'preference_shifts': dict(r.preference_shifts),
+                    'weight_delta_l2': float(r.weight_delta_l2),
                     'checkpoint_sha256': r.checkpoint_sha256,
                 }
                 for r in self.versions
             ],
-            'replay_buffer': self.replay_buffer,
-            'shadow_anchors': self.shadow_anchors,
+            'replay_buffer': [reflection_sample_to_dict(s) for s in self.replay_buffer],
+            'shadow_anchors': [reflection_sample_to_dict(s) for s in self.shadow_anchors],
+            'sessions_meta': {
+                sid: dict(info) for sid, info in self.sessions_meta.items()
+            },
         }
-        torch.save(payload, out)
+
+        weights_tmp = weights_path.with_name(f'{weights_path.name}.tmp')
+        meta_tmp = meta_path.with_name(f'{meta_path.name}.tmp')
+        torch.save(weights_payload, weights_tmp)
+        meta_tmp.write_text(
+            json.dumps(meta_payload, ensure_ascii=False, indent=2) + '\n',
+            encoding='utf-8',
+        )
+        os.replace(weights_tmp, weights_path)
+        os.replace(meta_tmp, meta_path)
+        return weights_path, meta_path
 
     @classmethod
     def load(cls, path: str | Path) -> 'EvolutionEngine':
+        """Load Format v2 dual-file checkpoint enforcing ``weights_only=True``."""
         from soma.decision import SomaDecisionConfig
 
-        payload = torch.load(path, map_location='cpu', weights_only=False)
-        brain = SomaDecisionBrain(SomaDecisionConfig(**payload['config']))
-        brain.load_state_dict(payload['brain_state'])
-        engine = cls(brain)
-        engine.brain.active_version = payload['active_version']
-        engine._version_counter = int(payload['version_counter'])
-        engine.versions = [VersionRecord(**v) for v in payload['versions']]
-        engine.replay_buffer = list(payload['replay_buffer'])
-        engine.shadow_anchors = list(payload['shadow_anchors'])
+        raw_path = Path(path)
+        weights_path, meta_path = resolve_checkpoint_paths(raw_path)
+        if not weights_path.exists() and raw_path.exists() and raw_path != meta_path:
+            torch.load(raw_path, map_location='cpu', weights_only=True)
+            raise ValueError(
+                f'Unsupported single-file checkpoint {raw_path}; '
+                f'Format v2 requires {weights_path.name} and {meta_path.name}'
+            )
+        if not weights_path.exists():
+            raise FileNotFoundError(f'Missing Soma tensor weights file: {weights_path}')
+        if not meta_path.exists():
+            raise FileNotFoundError(f'Missing Soma JSON metadata file: {meta_path}')
+
+        weights_payload = torch.load(weights_path, map_location='cpu', weights_only=True)
+        if not isinstance(weights_payload, dict):
+            raise ValueError('Corrupted weights payload: expected top-level dict')
+
+        meta = json.loads(meta_path.read_text(encoding='utf-8'))
+        if not isinstance(meta, dict) or meta.get('format_version') != PERSISTENCE_FORMAT_VERSION:
+            raise ValueError(
+                f"Unsupported checkpoint format_version={meta.get('format_version') if isinstance(meta, dict) else None!r}; "
+                f'expected {PERSISTENCE_FORMAT_VERSION}'
+            )
+
+        brain_state = weights_payload.get('brain_state')
+        versions_tensors = weights_payload.get('versions')
+        if not isinstance(brain_state, dict) or not isinstance(versions_tensors, dict):
+            raise ValueError('Corrupted weights payload: missing brain_state or versions map')
+
+        evo_cfg = EvolutionConfig(**meta['evolution_config']) if 'evolution_config' in meta else None
+        brain = SomaDecisionBrain(SomaDecisionConfig(**meta['config']))
+        brain.load_state_dict(brain_state)
+
+        engine = cls(brain, config=evo_cfg)
+        engine.brain.active_version = str(meta['active_version'])
+        engine._version_counter = int(meta['version_counter'])
+
+        restored_versions: list[VersionRecord] = []
+        for v_meta in meta['versions']:
+            ver_id = str(v_meta['version'])
+            if ver_id not in versions_tensors or not isinstance(versions_tensors[ver_id], dict):
+                raise ValueError(f'Missing adapter_state tensors for version {ver_id!r}')
+            adapter_od = OrderedDict(
+                (str(k), t.detach().cpu().clone())
+                for k, t in versions_tensors[ver_id].items()
+            )
+            expected_sha = str(v_meta.get('checkpoint_sha256', ''))
+            actual_sha = _adapter_state_sha256(adapter_od)
+            if expected_sha and actual_sha != expected_sha:
+                raise ValueError(
+                    f'Adapter SHA-256 mismatch for version {ver_id!r}: '
+                    f'expected {expected_sha}, got {actual_sha}'
+                )
+            restored_versions.append(
+                VersionRecord(
+                    version=ver_id,
+                    parent_version=str(v_meta['parent_version']),
+                    reason=str(v_meta['reason']),
+                    adapter_state=adapter_od,
+                    shadow_metrics={str(k): float(val) for k, val in v_meta.get('shadow_metrics', {}).items()},
+                    preference_shifts={str(k): float(val) for k, val in v_meta.get('preference_shifts', {}).items()},
+                    weight_delta_l2=float(v_meta['weight_delta_l2']),
+                    checkpoint_sha256=actual_sha,
+                )
+            )
+        engine.versions = restored_versions
+        engine.replay_buffer = [reflection_sample_from_dict(item) for item in meta.get('replay_buffer', [])]
+        engine.shadow_anchors = [reflection_sample_from_dict(item) for item in meta.get('shadow_anchors', [])]
+
+        raw_sessions = weights_payload.get('sessions', {})
+        if not isinstance(raw_sessions, dict):
+            raise ValueError('Corrupted weights payload: sessions must be a dict')
+        engine.sessions = {
+            str(sid): [(v.detach().cpu().clone(), s.detach().cpu().clone()) for v, s in pairs]
+            for sid, pairs in raw_sessions.items()
+        }
+        raw_sessions_meta = meta.get('sessions_meta', {})
+        engine.sessions_meta = {
+            str(sid): dict(info) for sid, info in raw_sessions_meta.items()
+        }
         return engine

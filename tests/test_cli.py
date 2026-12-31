@@ -52,6 +52,9 @@ class TestSomaCLI(unittest.TestCase):
             )
             self.assertTrue(ref['accepted'])
             self.assertEqual(ref['version'], 'v1')
+            self.assertTrue((Path(tmpdir) / 'brain.weights.pt').exists())
+            self.assertTrue((Path(tmpdir) / 'brain.meta.json').exists())
+            self.assertFalse((Path(tmpdir) / 'brain.pt').exists())
 
             # 3. History & status
             hist = json.loads(self._run('--state', state, '--json', 'history'))

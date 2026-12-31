@@ -11,7 +11,17 @@ from soma.constitution import DEFAULT_HARD_RULES, HardConstitution, HardRule
 from soma.core import CoreSpikingBlock, MultiAgentSoma, SomaCore, SomaCoreConfig, Spike
 from soma.decision import FastPreferenceAdapter, SomaDecisionBrain, SomaDecisionConfig
 from soma.encoder import EXPLICIT_FEATURE_NAMES, TaskFeatureEncoder
-from soma.evolution import EvolutionConfig, EvolutionEngine, ReflectionSample, VersionRecord
+from soma.evolution import (
+    PERSISTENCE_FORMAT_VERSION,
+    EvolutionConfig,
+    EvolutionEngine,
+    ReflectionSample,
+    VersionRecord,
+    checkpoint_exists,
+    reflection_sample_from_dict,
+    reflection_sample_to_dict,
+    resolve_checkpoint_paths,
+)
 from soma.schema import (
     CollabTopology,
     ConstitutionViolation,
@@ -22,6 +32,8 @@ from soma.schema import (
     ReviewLens,
     TaskItem,
     TaskType,
+    task_item_from_dict,
+    task_item_to_dict,
 )
 
 __all__ = [
@@ -34,6 +46,7 @@ __all__ = [
     'DecisionOutput',
     'EXPLICIT_FEATURE_NAMES',
     'EvolutionConfig',
+    'PERSISTENCE_FORMAT_VERSION',
     'EvolutionDiff',
     'EvolutionEngine',
     'FastPreferenceAdapter',
@@ -57,4 +70,10 @@ __all__ = [
     'TaskType',
     'VersionRecord',
     'WorkerDraft',
+    'checkpoint_exists',
+    'reflection_sample_from_dict',
+    'reflection_sample_to_dict',
+    'resolve_checkpoint_paths',
+    'task_item_from_dict',
+    'task_item_to_dict',
 ]

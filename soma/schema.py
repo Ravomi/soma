@@ -152,3 +152,47 @@ class EvolutionDiff:
     adapter_bytes: int
     preference_shifts: dict[str, float]
     checkpoint_sha256: str = ''
+
+
+def task_item_to_dict(task: TaskItem) -> dict[str, Any]:
+    """Serialize a ``TaskItem`` into a pure JSON-compatible dictionary."""
+    return {
+        'task_id': task.task_id,
+        'title': task.title,
+        'description': task.description,
+        'files': list(task.files),
+        'tags': list(task.tags),
+        'estimated_files': int(task.estimated_files),
+        'touches_prod': bool(task.touches_prod),
+        'touches_auth_or_data': bool(task.touches_auth_or_data),
+        'has_tests': bool(task.has_tests),
+        'user_urgency': float(task.user_urgency),
+        'dt_hours': float(task.dt_hours),
+        'recent_rework_rate': float(task.recent_rework_rate),
+        'recent_interrupt_rate': float(task.recent_interrupt_rate),
+        'command_preview': task.command_preview,
+        'metadata': dict(task.metadata),
+    }
+
+
+def task_item_from_dict(data: dict[str, Any]) -> TaskItem:
+    """Deserialize a ``TaskItem`` from a JSON-compatible dictionary."""
+    files = tuple(str(x) for x in data.get('files', ()))
+    tags = tuple(str(x) for x in data.get('tags', ()))
+    return TaskItem(
+        task_id=str(data['task_id']),
+        title=str(data['title']),
+        description=str(data.get('description', '')),
+        files=files,
+        tags=tags,
+        estimated_files=int(data.get('estimated_files', max(1, len(files)))),
+        touches_prod=bool(data.get('touches_prod', False)),
+        touches_auth_or_data=bool(data.get('touches_auth_or_data', False)),
+        has_tests=bool(data.get('has_tests', True)),
+        user_urgency=float(data.get('user_urgency', 0.0)),
+        dt_hours=float(data.get('dt_hours', 1.0)),
+        recent_rework_rate=float(data.get('recent_rework_rate', 0.0)),
+        recent_interrupt_rate=float(data.get('recent_interrupt_rate', 0.0)),
+        command_preview=str(data.get('command_preview', '')),
+        metadata=dict(data.get('metadata', {})),
+    )
