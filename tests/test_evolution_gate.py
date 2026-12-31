@@ -1,4 +1,6 @@
 """Tests for objective reflection, replay protection, shadow gate, and rollback."""
+import json
+import pickle
 from pathlib import Path
 import tempfile
 import unittest
@@ -6,8 +8,14 @@ import unittest
 import torch
 
 from soma.decision import SomaDecisionBrain, SomaDecisionConfig
-from soma.evolution import EvolutionConfig, EvolutionEngine, attribute_outcome
-from soma.schema import CollabTopology, ObjectiveOutcome, Priority, TaskItem, TaskType
+from soma.evolution import (
+    PERSISTENCE_FORMAT_VERSION,
+    EvolutionConfig,
+    EvolutionEngine,
+    attribute_outcome,
+    resolve_checkpoint_paths,
+)
+from soma.schema import CollabTopology, ObjectiveOutcome, Priority, ReviewLens, TaskItem, TaskType
 
 
 class TestEvolutionEngine(unittest.TestCase):
@@ -147,6 +155,106 @@ class TestEvolutionEngine(unittest.TestCase):
             dec_b = restored.brain.decide(task, update_state=False)
             self.assertEqual(dec_a.priority, dec_b.priority)
             self.assertAlmostEqual(dec_a.priority_score, dec_b.priority_score, places=4)
+
+    def test_format_v2_dual_file_audit_and_rejects_untrusted_pickle(self):
+        torch.manual_seed(11)
+        brain = SomaDecisionBrain(SomaDecisionConfig(width=32, num_hidden_layers=2))
+        engine = EvolutionEngine(brain)
+
+        anchor_task = TaskItem(
+            'anchor-sec',
+            'Prod auth token validation bypass',
+            files=('soma/auth.py', 'tests/test_auth.py'),
+            tags=('security', 'prod'),
+            touches_prod=True,
+            touches_auth_or_data=True,
+            metadata={'source': 'audit'},
+        )
+        anchor_outcome = ObjectiveOutcome(
+            task_id='anchor-sec',
+            actual_task_type=TaskType.BUGFIX,
+            actual_priority=Priority.P0,
+            preferred_topology=CollabTopology.CRITIC_GATED,
+            rework_rounds=1,
+            accepted_lenses=(ReviewLens.DESIGN_RISK, ReviewLens.CODE_FACT),
+            rejected_lenses=(ReviewLens.MINIMALISM,),
+        )
+        engine.add_anchor(anchor_task, anchor_outcome)
+
+        task = TaskItem('t-lens', 'Refactor config parser', files=('soma/cfg.py',), tags=('refactor',))
+        outcome = ObjectiveOutcome(
+            task_id='t-lens',
+            actual_task_type=TaskType.REFACTOR,
+            actual_priority=Priority.P1,
+            preferred_topology=CollabTopology.VERIFY_FIRST,
+            missed_lenses=(ReviewLens.READINESS,),
+        )
+        engine.reflect_and_evolve([(task, outcome)], reason='lens_calibration')
+        engine.sessions['proj-a'] = [
+            (torch.ones(1, 32), torch.zeros(1, 32)),
+            (torch.full((1, 32), 0.5), torch.ones(1, 32)),
+        ]
+        engine.sessions_meta['proj-a'] = {'last_event_ts': 1700000000.0, 'step_count': 3}
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            logical_path = Path(tmpdir) / 'brain.pt'
+            w_path, m_path = engine.save(logical_path)
+            self.assertFalse(logical_path.exists())
+            self.assertTrue(w_path.exists())
+            self.assertTrue(m_path.exists())
+            self.assertEqual((w_path, m_path), resolve_checkpoint_paths(logical_path))
+
+            # 1. Verify UTF-8 readable JSON metadata with format_version == 2
+            meta = json.loads(m_path.read_text(encoding='utf-8'))
+            self.assertEqual(meta['format_version'], PERSISTENCE_FORMAT_VERSION)
+            self.assertEqual(meta['active_version'], engine.brain.active_version)
+
+            # 2. Verify bit-exact & field-exact roundtrip via logical path, stem, or .weights.pt
+            for load_arg in (logical_path, Path(tmpdir) / 'brain', w_path):
+                restored = EvolutionEngine.load(load_arg)
+                for k, v in engine.brain.state_dict().items():
+                    self.assertTrue(torch.equal(v, restored.brain.state_dict()[k]))
+                self.assertEqual(
+                    restored.brain.fast_adapter.state_sha256(),
+                    engine.brain.fast_adapter.state_sha256(),
+                )
+                self.assertEqual(len(restored.versions), len(engine.versions))
+                for orig_v, rest_v in zip(engine.versions, restored.versions):
+                    self.assertEqual(orig_v.version, rest_v.version)
+                    self.assertEqual(orig_v.parent_version, rest_v.parent_version)
+                    self.assertEqual(orig_v.reason, rest_v.reason)
+                    self.assertEqual(orig_v.shadow_metrics, rest_v.shadow_metrics)
+                    self.assertEqual(orig_v.preference_shifts, rest_v.preference_shifts)
+                    self.assertEqual(orig_v.weight_delta_l2, rest_v.weight_delta_l2)
+                    self.assertEqual(orig_v.checkpoint_sha256, rest_v.checkpoint_sha256)
+                self.assertEqual(restored.replay_buffer, engine.replay_buffer)
+                self.assertEqual(restored.shadow_anchors, engine.shadow_anchors)
+                self.assertEqual(
+                    restored.shadow_anchors[0].lens_targets,
+                    {
+                        ReviewLens.DESIGN_RISK: 1.0,
+                        ReviewLens.CODE_FACT: 1.0,
+                        ReviewLens.MINIMALISM: 0.0,
+                    },
+                )
+                self.assertEqual(restored.sessions_meta, engine.sessions_meta)
+                self.assertTrue(torch.equal(restored.sessions['proj-a'][0][0], engine.sessions['proj-a'][0][0]))
+
+            # 3. Verify non-tensor pickle payload in weights.pt is safely rejected by weights_only=True
+            torch.save({'evil_dataclass': engine.shadow_anchors[0]}, w_path)
+            with self.assertRaises((pickle.UnpicklingError, RuntimeError, ValueError)):
+                EvolutionEngine.load(logical_path)
+
+            # 4. Verify standalone legacy/arbitrary pickle file is rejected
+            legacy_pt = Path(tmpdir) / 'legacy.pt'
+            torch.save({'config': {}, 'replay_buffer': engine.replay_buffer}, legacy_pt)
+            with self.assertRaises((pickle.UnpicklingError, RuntimeError, ValueError)):
+                EvolutionEngine.load(legacy_pt)
+
+            # 5. Verify corrupted binary bytes are rejected
+            w_path.write_bytes(b'corrupted-non-zip-payload')
+            with self.assertRaises(Exception):
+                EvolutionEngine.load(logical_path)
 
 
 if __name__ == '__main__':
