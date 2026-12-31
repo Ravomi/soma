@@ -12,7 +12,7 @@ recurrent spiking decision core that:
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import time
 from typing import Any
@@ -216,6 +216,8 @@ class SomaDecisionBrain(nn.Module):
         )
 
         self._interest_state: list[tuple[torch.Tensor, torch.Tensor]] | None = None
+        self.sessions: dict[str, list[tuple[torch.Tensor, torch.Tensor]]] = {}
+        self.sessions_meta: dict[str, dict[str, Any]] = {}
         self.active_version: str = 'v0'
 
         self._init_priors(enable=self.config.use_semantic_prior)
@@ -324,6 +326,27 @@ class SomaDecisionBrain(nn.Module):
     def reset_interest_state(self) -> None:
         self._interest_state = None
 
+    def reset_session_state(self, session_id: str | None = None) -> None:
+        """Clear short-term interest state for one session or all sessions without touching weights."""
+        if session_id is None:
+            self.sessions.clear()
+            self.sessions_meta.clear()
+            self._interest_state = None
+            return
+        self.sessions.pop(session_id, None)
+        self.sessions_meta.pop(session_id, None)
+        if session_id == 'default':
+            self._interest_state = None
+
+    def get_session_state(
+        self,
+        session_id: str = 'default',
+    ) -> list[tuple[torch.Tensor, torch.Tensor]] | None:
+        state = self.sessions.get(session_id)
+        if state is None:
+            return None
+        return [(v.detach().clone(), s.detach().clone()) for v, s in state]
+
     def clone_interest_state(self) -> list[tuple[torch.Tensor, torch.Tensor]] | None:
         if self._interest_state is None:
             return None
@@ -389,21 +412,24 @@ class SomaDecisionBrain(nn.Module):
         )
 
     @torch.no_grad()
-    def decide(
+    def _decide_with_state(
         self,
         task: TaskItem,
         *,
+        state_in: list[tuple[torch.Tensor, torch.Tensor]] | None,
+        dt_hours: float,
         constitution: HardConstitution | None = None,
-        update_state: bool = True,
-    ) -> DecisionOutput:
+    ) -> tuple[DecisionOutput, list[tuple[torch.Tensor, torch.Tensor]]]:
         self.eval()
         t0 = time.perf_counter()
         device = next(self.parameters()).device
         feat = self.encoder.encode(task).to(device).view(1, 1, -1)
-        state_in = self._interest_state if update_state else self.clone_interest_state()
-        outputs, next_state = self.forward_features(feat, state=state_in, dt=task.dt_hours)
-        if update_state:
-            self._interest_state = [(v.detach(), s.detach()) for v, s in next_state]
+        if state_in is not None:
+            state_dev = [(v.to(device), s.to(device)) for v, s in state_in]
+        else:
+            state_dev = None
+        outputs, next_state = self.forward_features(feat, state=state_dev, dt=float(dt_hours))
+        detached_next = [(v.detach().clone(), s.detach().clone()) for v, s in next_state]
 
         type_probs_t = F.softmax(outputs['task_type_logits'][0, 0], dim=-1)
         prio_probs_t = F.softmax(outputs['priority_logits'][0, 0], dim=-1)
@@ -459,6 +485,74 @@ class SomaDecisionBrain(nn.Module):
         )
         if constitution is not None:
             decision = constitution.enforce(task, decision)
+        return decision, detached_next
+
+    @torch.no_grad()
+    def decide(
+        self,
+        task: TaskItem,
+        *,
+        constitution: HardConstitution | None = None,
+        update_state: bool = True,
+    ) -> DecisionOutput:
+        state_in = self._interest_state if update_state else self.clone_interest_state()
+        decision, next_state = self._decide_with_state(
+            task,
+            state_in=state_in,
+            dt_hours=task.dt_hours,
+            constitution=constitution,
+        )
+        if update_state:
+            self._interest_state = next_state
+        return decision
+
+    @torch.no_grad()
+    def decide_in_session(
+        self,
+        task: TaskItem,
+        session_id: str = 'default',
+        now_ts: float | None = None,
+        update_state: bool = True,
+        *,
+        constitution: HardConstitution | None = None,
+        dt_hours: float | None = None,
+    ) -> DecisionOutput:
+        """Run decision within an isolated named session with continuous-time ``dt`` decay."""
+        now = time.time() if now_ts is None else float(now_ts)
+        prev_meta = self.sessions_meta.get(session_id)
+        last_ts = prev_meta.get('last_event_ts') if isinstance(prev_meta, dict) else None
+
+        if dt_hours is not None:
+            effective_dt = max(0.0, float(dt_hours))
+        elif last_ts is not None and task.dt_hours == 1.0:
+            effective_dt = max(0.0, (now - float(last_ts)) / 3600.0)
+        else:
+            effective_dt = max(0.0, float(task.dt_hours))
+
+        effective_task = (
+            replace(task, dt_hours=effective_dt)
+            if effective_dt != task.dt_hours
+            else task
+        )
+        state_in = self.get_session_state(session_id)
+        decision, next_state = self._decide_with_state(
+            effective_task,
+            state_in=state_in,
+            dt_hours=effective_dt,
+            constitution=constitution,
+        )
+        if update_state:
+            self.sessions[session_id] = [
+                (v.detach().cpu().clone(), s.detach().cpu().clone())
+                for v, s in next_state
+            ]
+            if session_id == 'default':
+                self._interest_state = next_state
+            prev_steps = int(prev_meta.get('step_count', 0)) if isinstance(prev_meta, dict) else 0
+            self.sessions_meta[session_id] = {
+                'last_event_ts': now,
+                'step_count': prev_steps + 1,
+            }
         return decision
 
     @torch.no_grad()

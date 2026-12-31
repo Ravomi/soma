@@ -256,6 +256,92 @@ class TestEvolutionEngine(unittest.TestCase):
             with self.assertRaises(Exception):
                 EvolutionEngine.load(logical_path)
 
+    def test_persisted_session_continuous_time_matches_in_memory_and_isolates(self):
+        torch.manual_seed(29)
+        brain_mem = SomaDecisionBrain(SomaDecisionConfig(width=32, num_hidden_layers=2))
+        engine_mem = EvolutionEngine(brain_mem)
+
+        # Clone exact initial weights into a second engine that saves & reloads after every step.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ckpt = Path(tmpdir) / 'session_brain.pt'
+            engine_mem.save(ckpt)
+
+            t0 = 1_700_000_000.0
+            dt1_hours = 0.5
+            dt2_hours = 6.25
+            ts_seq = [t0, t0 + dt1_hours * 3600.0, t0 + (dt1_hours + dt2_hours) * 3600.0]
+
+            tasks_mem = [
+                TaskItem('s1', 'Investigate prod auth timeout', touches_prod=True, dt_hours=1.0),
+                TaskItem('s2', 'Add regression unit test for token cache', tags=('test',), dt_hours=dt1_hours),
+                TaskItem('s3', 'Polish API docs examples', tags=('docs',), dt_hours=dt2_hours),
+            ]
+            # Session tasks leave dt_hours at default 1.0 so timestamps drive decay automatically.
+            tasks_sess = [
+                TaskItem('s1', 'Investigate prod auth timeout', touches_prod=True),
+                TaskItem('s2', 'Add regression unit test for token cache', tags=('test',)),
+                TaskItem('s3', 'Polish API docs examples', tags=('docs',)),
+            ]
+
+            for t_mem, t_sess, now_ts in zip(tasks_mem, tasks_sess, ts_seq):
+                dec_mem = brain_mem.decide(t_mem, update_state=True)
+
+                reloaded = EvolutionEngine.load(ckpt)
+                dec_disk = reloaded.decide_in_session(
+                    t_sess,
+                    session_id='projA',
+                    now_ts=now_ts,
+                    update_state=True,
+                )
+                reloaded.save(ckpt)
+
+                self.assertEqual(dec_mem.priority, dec_disk.priority)
+                self.assertAlmostEqual(dec_mem.priority_score, dec_disk.priority_score, delta=1e-5)
+                self.assertAlmostEqual(dec_mem.rework_risk, dec_disk.rework_risk, delta=1e-5)
+
+                mem_state = brain_mem.clone_interest_state()
+                disk_state = reloaded.brain.get_session_state('projA')
+                self.assertIsNotNone(mem_state)
+                self.assertIsNotNone(disk_state)
+                for (vm, sm), (vd, sd) in zip(mem_state, disk_state):
+                    self.assertTrue(torch.allclose(vm, vd, atol=1e-5))
+                    self.assertTrue(torch.allclose(sm, sd, atol=1e-5))
+
+            # Verify strict multi-session isolation (projA vs projB) & read-only prioritize()
+            eng = EvolutionEngine.load(ckpt)
+            proj_a_before = eng.brain.get_session_state('projA')
+            meta_a_before = dict(eng.sessions_meta['projA'])
+
+            # prioritize() must not mutate any session state
+            eng.brain.prioritize(tasks_sess)
+            self.assertEqual(eng.sessions_meta['projA'], meta_a_before)
+            for (v1, s1), (v2, s2) in zip(proj_a_before, eng.brain.get_session_state('projA')):
+                self.assertTrue(torch.equal(v1, v2))
+                self.assertTrue(torch.equal(s1, s2))
+
+            # Updating projB must not perturb projA
+            eng.decide_in_session(
+                TaskItem('b1', 'Urgent security patch on payment DB', touches_prod=True, touches_auth_or_data=True),
+                session_id='projB',
+                now_ts=t0 + 100.0,
+                update_state=True,
+            )
+            self.assertEqual(eng.sessions_meta['projA'], meta_a_before)
+            self.assertEqual(eng.sessions_meta['projB']['step_count'], 1)
+            for (v1, s1), (v2, s2) in zip(proj_a_before, eng.brain.get_session_state('projA')):
+                self.assertTrue(torch.equal(v1, v2))
+                self.assertTrue(torch.equal(s1, s2))
+
+            # reset_session_state clears target session state without altering fast weights or active_version
+            sha_before = eng.brain.fast_adapter.state_sha256()
+            ver_before = eng.brain.active_version
+            eng.reset_session_state('projA')
+            self.assertIsNone(eng.brain.get_session_state('projA'))
+            self.assertNotIn('projA', eng.sessions_meta)
+            self.assertIsNotNone(eng.brain.get_session_state('projB'))
+            self.assertEqual(eng.brain.fast_adapter.state_sha256(), sha_before)
+            self.assertEqual(eng.brain.active_version, ver_before)
+
 
 if __name__ == '__main__':
     unittest.main()
