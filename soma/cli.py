@@ -82,7 +82,10 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument('--touches-auth', action='store_true')
     d.add_argument('--no-tests', action='store_true')
     d.add_argument('--urgency', type=float, default=0.0)
-    d.add_argument('--dt-hours', type=float, default=1.0)
+    d.add_argument('--dt-hours', type=float, default=None)
+    d.add_argument('--session', default='default', help='Named session for continuous-time interest state')
+    d.add_argument('--commit-state', action='store_true', help='Update and persist session interest state')
+    d.add_argument('--now-ts', type=float, default=None, help='Optional unix timestamp override')
     d.add_argument('--command-preview', default='')
 
     # prioritize
@@ -116,6 +119,9 @@ def build_parser() -> argparse.ArgumentParser:
     rb = sub.add_parser('rollback', help='Rollback fast-adapter weights to a prior version')
     rb.add_argument('version', help='Version label, e.g. v0 or v3')
 
+    rs = sub.add_parser('reset-state', help='Clear persisted short-term interest state without affecting fast weights')
+    rs.add_argument('--session', default=None, help='Session name to clear (omit to clear all sessions)')
+
     sub.add_parser('status', help='Print active version, memory budget, and constitution summary')
     return p
 
@@ -138,10 +144,19 @@ def main(argv: list[str] | None = None) -> int:
             touches_auth_or_data=args.touches_auth,
             has_tests=not args.no_tests,
             user_urgency=args.urgency,
-            dt_hours=args.dt_hours,
+            dt_hours=1.0 if args.dt_hours is None else args.dt_hours,
             command_preview=args.command_preview,
         )
-        decision = engine.brain.decide(task, constitution=constitution, update_state=False)
+        decision = engine.decide_in_session(
+            task,
+            session_id=args.session,
+            now_ts=args.now_ts,
+            update_state=args.commit_state,
+            constitution=constitution,
+            dt_hours=args.dt_hours,
+        )
+        if args.commit_state:
+            engine.save(args.state)
         if args.as_json:
             print(json.dumps(asdict(decision), ensure_ascii=False, default=str))
         else:
@@ -237,7 +252,33 @@ def main(argv: list[str] | None = None) -> int:
             print(f'Rolled back to {rec.version} ({rec.checkpoint_sha256})')
         return 0
 
+    if args.command == 'reset-state':
+        engine.reset_session_state(args.session)
+        engine.save(args.state)
+        payload = {
+            'reset_session': args.session or '*',
+            'active_version': engine.brain.active_version,
+            'sha': engine.brain.fast_adapter.state_sha256(),
+            'remaining_sessions': sorted(engine.sessions_meta.keys()),
+        }
+        if args.as_json:
+            print(json.dumps(payload, ensure_ascii=False))
+        else:
+            target = args.session or 'all sessions'
+            print(
+                f"Reset short-term interest state for {target} "
+                f"(active_version={payload['active_version']}, sha={payload['sha']})"
+            )
+        return 0
+
     if args.command == 'status':
+        sessions_summary = {
+            sid: {
+                'step_count': int(meta.get('step_count', 0)),
+                'last_event_ts': meta.get('last_event_ts'),
+            }
+            for sid, meta in sorted(engine.sessions_meta.items())
+        }
         info = {
             'active_version': engine.brain.active_version,
             'versions_count': len(engine.versions),
@@ -247,12 +288,24 @@ def main(argv: list[str] | None = None) -> int:
             'interest_state_bytes': engine.brain.state_bytes(),
             'hard_constitution_rules': len(constitution.rules),
             'state_path': str(args.state),
+            'sessions': sessions_summary,
         }
         if args.as_json:
             print(json.dumps(info, ensure_ascii=False))
         else:
             for k, v in info.items():
-                print(f'{k}: {v}')
+                if k == 'sessions':
+                    if not v:
+                        print('sessions: {}')
+                    else:
+                        print('sessions:')
+                        for sid, smeta in v.items():
+                            print(
+                                f"  - {sid}: step_count={smeta['step_count']} "
+                                f"last_event_ts={smeta['last_event_ts']}"
+                            )
+                else:
+                    print(f'{k}: {v}')
         return 0
 
     return 1

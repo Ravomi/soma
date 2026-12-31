@@ -22,8 +22,10 @@ from soma.decision import (
     compute_adapter_l2_delta,
     summarize_preference_shifts,
 )
+from soma.constitution import HardConstitution
 from soma.schema import (
     CollabTopology,
+    DecisionOutput,
     EvolutionDiff,
     ObjectiveOutcome,
     Priority,
@@ -377,9 +379,45 @@ class EvolutionEngine:
             )
         ]
         self._version_counter = 0
-        self.sessions: dict[str, list[tuple[torch.Tensor, torch.Tensor]]] = {}
-        self.sessions_meta: dict[str, dict[str, Any]] = {}
         self.brain.active_version = 'v0'
+
+    @property
+    def sessions(self) -> dict[str, list[tuple[torch.Tensor, torch.Tensor]]]:
+        return self.brain.sessions
+
+    @sessions.setter
+    def sessions(self, value: dict[str, list[tuple[torch.Tensor, torch.Tensor]]]) -> None:
+        self.brain.sessions = value
+
+    @property
+    def sessions_meta(self) -> dict[str, dict[str, Any]]:
+        return self.brain.sessions_meta
+
+    @sessions_meta.setter
+    def sessions_meta(self, value: dict[str, dict[str, Any]]) -> None:
+        self.brain.sessions_meta = value
+
+    def decide_in_session(
+        self,
+        task: TaskItem,
+        session_id: str = 'default',
+        now_ts: float | None = None,
+        update_state: bool = True,
+        *,
+        constitution: HardConstitution | None = None,
+        dt_hours: float | None = None,
+    ) -> DecisionOutput:
+        return self.brain.decide_in_session(
+            task,
+            session_id=session_id,
+            now_ts=now_ts,
+            update_state=update_state,
+            constitution=constitution,
+            dt_hours=dt_hours,
+        )
+
+    def reset_session_state(self, session_id: str | None = None) -> None:
+        self.brain.reset_session_state(session_id)
 
     def add_anchor(self, task: TaskItem, outcome: ObjectiveOutcome) -> None:
         sample = attribute_outcome(task, outcome, is_anchor=True)
@@ -711,4 +749,6 @@ class EvolutionEngine:
         engine.sessions_meta = {
             str(sid): dict(info) for sid, info in raw_sessions_meta.items()
         }
+        if 'default' in engine.sessions:
+            engine.brain.set_interest_state(engine.brain.get_session_state('default'))
         return engine
