@@ -7,7 +7,14 @@ from soma.arena import (
     SomaArena,
     WorkerDraft,
 )
-from soma.constitution import DEFAULT_HARD_RULES, HardConstitution, HardRule
+from soma.constitution import (
+    DEFAULT_HARD_RULES,
+    CommandSegment,
+    HardConstitution,
+    HardRule,
+    load_policy_rules,
+    parse_command_segments,
+)
 from soma.core import CoreSpikingBlock, MultiAgentSoma, SomaCore, SomaCoreConfig, Spike
 from soma.decision import FastPreferenceAdapter, SomaDecisionBrain, SomaDecisionConfig
 from soma.encoder import EXPLICIT_FEATURE_NAMES, TaskFeatureEncoder

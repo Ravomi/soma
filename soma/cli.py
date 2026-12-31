@@ -68,6 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
         description='Soma: Evolvable neural decision brain replacing bloated AGENTS.md rules.',
     )
     p.add_argument('--state', type=Path, default=DEFAULT_STATE_PATH, help='Path to persisted brain state')
+    p.add_argument('--policy', type=Path, default=None, help='Optional read-only JSON hard-constitution policy file')
     p.add_argument('--json', action='store_true', dest='as_json', help='Emit machine-readable JSON')
     sub = p.add_subparsers(dest='command', required=True)
 
@@ -130,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     engine = _load_or_init(args.state)
-    constitution = HardConstitution()
+    constitution = HardConstitution.from_policy_file(args.policy) if args.policy else HardConstitution()
 
     if args.command == 'decide':
         task = TaskItem(
